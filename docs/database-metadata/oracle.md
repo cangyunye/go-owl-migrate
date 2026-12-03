@@ -1,8 +1,8 @@
 # Oracle 元数据查询方案
 
-> 源文件: `internal/metadata/extractor/oracle.go`
+> 执行方案: 内置 YAML Profile `oracle`（标准字典）与 `oracle-narrow`（窄字典基线），位于 `internal/metadata/extractor/profiles/`；`owl-migrate show-query oracle` 查看实际 SQL
+> 包装器: `internal/metadata/extractor/oracle.go`（`OracleMetadataQuerier`：版本探测、占位符改写、DDL 取回钩子）
 > 目标视图: `all_tables`, `all_tab_columns`, `all_col_comments`, `all_cons_columns`, `all_constraints`, `all_indexes`, `all_ind_columns`, `all_views`, `all_tab_comments`, `all_sequences`, `all_triggers`, `all_synonyms`
-> 功能: `OracleMetadataQuerier`
 
 查询参数通过 `:1` 占位符传入 schema（OWNER），统一使用 `UPPER(:1)`。
 

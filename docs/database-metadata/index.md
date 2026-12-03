@@ -49,15 +49,26 @@
 | Oracle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PostgreSQL | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | MySQL | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| GoldenDB（MySQL 模式） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| GoldenDB（Oracle 模式） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OceanBase（MySQL 模式） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| OceanBase（Oracle 模式） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 达梦 / TimesTen（Agent 通道） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | DuckDB | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | SQLite3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 
+「某类型是否定义了某类对象的查询」可用 `owl-migrate show-query <类型> <对象>` 逐项确认；现场方案可在 `~/.owl/migrate/profiles/` 覆写或增补。
+
 ## 源码位置
 
-- 提取器接口: `internal/metadata/extractor/extractor.go`
-- Oracle 提取器: `internal/metadata/extractor/oracle.go`
-- PostgreSQL 提取器: `internal/metadata/extractor/postgres.go`
-- MySQL 提取器: `internal/metadata/extractor/mysql.go`
+- 提取器接口与方案解析: `internal/metadata/extractor/extractor.go`
+- YAML 方案格式 / 继承 / 校验: `internal/metadata/extractor/profile/`
+- 内置 YAML 方案: `internal/metadata/extractor/profiles/*.yaml`
+- 通用 YAML 查询引擎（NULL 安全扫描、fallback、IR 映射）: `internal/metadata/extractor/yaml_querier.go`
+- 全局方案目录（`~/.owl/migrate/profiles/`）与 agent 设置: `internal/profile/store.go`
+- Oracle 包装器（版本探测 / 占位符 / DDL 钩子）: `internal/metadata/extractor/oracle.go`
+- PostgreSQL 包装器: `internal/metadata/extractor/postgres.go`
+- MySQL 包装器: `internal/metadata/extractor/mysql.go`
 - DuckDB 提取器: `internal/metadata/extractor/duckdb.go`
 - SQLite3 提取器: `internal/metadata/extractor/sqlite3.go`
 - 元数据模型: `internal/metadata/model.go`

@@ -1,8 +1,8 @@
 # PostgreSQL 元数据查询方案
 
-> 源文件: `internal/metadata/extractor/postgres.go`
+> 执行方案: 内置 YAML Profile `postgres`（`internal/metadata/extractor/profiles/postgres.yaml`；`owl-migrate show-query postgres` 查看实际 SQL）
+> 包装器: `internal/metadata/extractor/postgres.go`（`PGMetadataQuerier`，转发到 YAML 引擎）
 > 目标视图: `information_schema.tables`, `information_schema.columns`, `information_schema.table_constraints`, `information_schema.key_column_usage`, `information_schema.constraint_column_usage`, `information_schema.referential_constraints`, `information_schema.views`, `pg_catalog.pg_description`, `pg_catalog.pg_class`, `pg_catalog.pg_index`, `pg_catalog.pg_namespace`, `pg_catalog.pg_attribute`, `pg_catalog.pg_am`, `pg_catalog.pg_sequences`, `pg_catalog.pg_trigger`, `pg_catalog.pg_proc`
-> 功能: `PGMetadataQuerier`
 
 查询参数通过 `$1` 占位符传入 schema 名称。
 

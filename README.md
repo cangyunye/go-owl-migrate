@@ -87,10 +87,26 @@ owl-migrate migrate -c ./migrate.yaml --sql-out ./output/insert/
 | `gen-select`      | Generate paginated SELECT queries for data export |
 | `import`          | Import CSV data into target database |
 | `migrate`         | End-to-end: export → create tables → import → report |
-| `serve`           | Start Web console (`#/drivers`, `#/datasources`, `#/config`, `#/ai`, `#/migrate`, `#/export`) |
+| `serve`           | Start Web console: drivers & metadata profiles hub (`#/drivers`), data sources, config, metadata, DDL/SELECT/INSERT, migrate/export/import, jobs, AI chat (`#/ai`) |
 | `profile`         | Inspect, dump, validate, and live-test YAML metadata query & IR mapping profiles (`list/dump/validate/test/ir-fields`) |
 | `show-query`      | Print the exact metadata extraction SQL (or `--yaml`) resolved for a dialect |
 | `version`         | Show version, linked database drivers and compiled dialects |
+
+### Exporting Data Needs Only a Source
+
+A data-export config has no `target` and no `ddl.target_dialect` — those are required only by commands that generate target-dialect SQL (`export ddl`, `gen-select`, `migrate`):
+
+```bash
+owl-migrate init --scenario export --source-type goldendb \
+  --source-dsn "user:pass@tcp(host:3306)/app" --source-schema app -o ./export.yaml
+owl-migrate export data -c ./export.yaml --tables DEPT,EMP --format csv   # csv | sql | xlsx | tsv
+```
+
+```yaml
+metadata: { type: database }
+source:  { type: goldendb, dsn: "user:pass@tcp(host:3306)/app", schema: app }   # or goldendb-oracle
+export:  { output_dir: ./output/data/, format: csv, tables: { include: ["*"] } }
+```
 
 ### Observable Metadata Profiles & Adding New Databases
 
@@ -180,6 +196,10 @@ Key documents:
 | [Getting Started](docs/getting-started.md) | Installation, quick start, workflows |
 | [CLI Commands](docs/cli-commands.md) | Full command reference with flags and examples |
 | [Configuration](docs/config.md) | All YAML configuration options |
+| [Metadata Profiles (YAML)](docs/metadata-profiles.md) | Observable, overridable per-database metadata SQL & IR mapping profiles; adding a new database without recompiling |
+| [Data Sources](docs/data-sources.md) | Reusable, encrypted connection profiles for the Web UI (Native/Agent channel per data source) |
+| [Web API Contract](docs/api-contract.md) | `/api/v1` HTTP API of `owl-migrate serve` |
+| [Filtered Export](docs/filtered-export.md) | WHERE-filtered export, column projection/rename, per-column type overrides |
 | [CSV Metadata Format](docs/csv-format.md) | CSV file format for offline schema definition |
 | [Migration Pipeline](docs/migration-pipeline.md) | Export/import, checkpoint/resume, encoding, error handling |
 | [Dialect & Type Mapping](docs/dialect-mapping.md) | Dialect system, type mapping, feature flags |
@@ -200,9 +220,14 @@ npx serve docs-site
 go run ./cmd/migrate/main.go serve     # serves /docs/ from docs-site/
 ```
 
-Rebuild/refresh: edit Markdown under `docs/`, then re-sync the symlink
-(`ln -sfn ../docs docs-site/docs`) and keep the `DOCS` index in
-`docs-site/index.html` in sync with the actual files.
+Rebuild/refresh: edit Markdown under `docs/`, keep the symlink (`ln -sfn ../docs docs-site/docs`)
+and keep the `DOCS` index in `docs-site/index.html` in sync with the actual files — a unit
+test (`go test ./web/`) fails whenever an indexed path is missing or a document is not indexed.
+
+Release binaries embed the portal: `bash scripts/stage-docsite.sh` (also run by
+`make web/docsite`, `task docsite` and CI) copies `docs-site/` plus every markdown file under
+`docs/` — subdirectories included — into `web/docsite/`. The staged files are gitignored;
+`git restore web/docsite/` before committing.
 
 ## License
 

@@ -6,7 +6,7 @@ package buildinfo
 import "fmt"
 
 var (
-	Version = "0.8.0-rc.1"
+	Version = "0.8.0-rc.2"
 	Commit  = "unknown"
 	Date    = "unknown"
 )

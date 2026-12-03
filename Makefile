@@ -7,7 +7,7 @@ GO := go
 
 COMMIT_ID := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_TIME := $(shell date "+%Y-%m-%d %H:%M:%S")
-LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=0.8.0-rc.1' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=$(COMMIT_ID)' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=$(BUILD_TIME)'"
+LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=0.8.0-rc.2' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=$(COMMIT_ID)' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=$(BUILD_TIME)'"
 
 .PHONY: build test lint fmt deps clean run web/docsite
 
@@ -26,15 +26,11 @@ LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buil
 #   go build -tags "ob og gdb" ./cmd/migrate/main.go
 # See the build/<flavor> targets below.
 
-# Stage the docs portal + markdown into web/docsite/ so go:embed can bundle
-# them (go:embed cannot reference parent directories). Regenerated on build.
+# Stage the docs portal + all docs/ markdown (subdirectories included) into
+# web/docsite/ so go:embed can bundle them (go:embed cannot reference parent
+# directories). Regenerated on build; logic lives in scripts/stage-docsite.sh.
 web/docsite:
-	@rm -rf web/docsite
-	@mkdir -p web/docsite/docs
-	@cp docs-site/index.html web/docsite/
-	@cp -R docs-site/vendor web/docsite/vendor
-	@cp docs/*.md web/docsite/docs/
-	@echo "Docs staged into web/docsite/ (placeholders overwritten; git restore web/docsite/ before committing)"
+	@bash scripts/stage-docsite.sh
 
 # Default build: base dialects only (oracle, postgres, mysql). Product
 # dialects are opt-in — see the build/ob, build/og, build/gdb flavors below.

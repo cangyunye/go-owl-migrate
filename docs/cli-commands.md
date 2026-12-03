@@ -1,6 +1,6 @@
 # CLI Commands
 
-Version: `0.8.0-rc.1`
+Version: `0.8.0-rc.2`
 
 ## Global Flags
 
@@ -71,11 +71,11 @@ Usage:
 Output for a full build (`-tags "ob og gdb"`, the flavor the release binaries use):
 
 ```
-owl-migrate 0.4.0
-  commit:       72325d7
-  built:        2026-09-23 14:09:00
+owl-migrate 0.8.0-rc.2 (commit: bba6930, built: 2026-12-03 10:26:58)
+  commit:       bba6930
+  built:        2026-12-03 10:26:58
   drivers:      postgres, mysql, oracle, opengauss, oboracle
-  dialects:     goldendb-mysql, goldendb-oracle, mysql, oceanbase-mysql, oceanbase-oracle, opengaussdb, opengaussdb-mysql, opengaussdb-oracle, oracle, panweidb, panweidb-mysql, panweidb-oracle, postgres
+  dialects:     dm, goldendb-mysql, goldendb-oracle, mysql, oceanbase-mysql, oceanbase-oracle, opengaussdb, opengaussdb-mysql, opengaussdb-oracle, oracle, panweidb, panweidb-mysql, panweidb-oracle, postgres
   not linked:   sqlite3 (-tags sqlite3), duckdb (-tags duckdb)
 ```
 
@@ -83,11 +83,11 @@ A base build (`make build`, no tags) reports the gap instead of failing at
 connect time:
 
 ```
-owl-migrate 0.4.0
+owl-migrate 0.8.0-rc.2
   commit:       unknown
   built:        unknown
   drivers:      postgres, mysql, oracle
-  dialects:     mysql, oracle, postgres
+  dialects:     dm, mysql, oracle, postgres
   not linked:   opengauss (-tags og), oboracle (-tags ob), sqlite3 (-tags sqlite3), duckdb (-tags duckdb)
 ```
 
@@ -186,12 +186,48 @@ Usage:
   owl-migrate export data [flags] -c <config>
 
 Flags:
-  -o, --output string   Output directory for export files (default "./output/data/")
-      --tables string        Comma-separated tables to export; overrides export.tables.include (supports schema.table)
-      --where string         Filtered export: "PATTERN: where-fragment" entries, comma-separated; overrides export.filters
-                             e.g. 'SCOTT.EMP: deptno=20'
-      --no-quote-identifiers       Output bare identifiers without quoting (compatibility)
+  -o, --output string          Output directory for export files (default "./output/data/"; the
+                               config's export.output_dir applies unless -o is given)
+      --tables string          Comma-separated tables to export; overrides export.tables.include (supports schema.table)
+      --where string           Filtered export: "PATTERN: where-fragment" entries, comma-separated; overrides export.filters
+                               e.g. 'SCOTT.EMP: deptno=20'
+      --format string          Output format: csv (default), sql, xlsx, tsv; overrides export.format
+      --no-quote-identifiers   Output bare identifiers without quoting (compatibility)
+  -d, --data string            Offline mode: directory with {schema}.{table}.csv files (no database needed)
+      --xlsx string            Offline mode: XLSX file with @ data sheets (no database needed)
 ```
+
+A data-export config only needs the `metadata`, `source` and `export` sections —
+**no `ddl.target_dialect` and no `target`** (those are only required by commands
+that generate target-dialect SQL). The quickest way to get one:
+
+```bash
+owl-migrate init --scenario export --source-type goldendb \
+  --source-dsn "user:pass@tcp(host:3306)/app" --source-schema app -o ./export.yaml
+owl-migrate export data -c ./export.yaml --tables DEPT,EMP
+```
+
+```yaml
+metadata:
+  type: database
+source:
+  type: goldendb          # or goldendb-oracle for the Oracle-compatible mode
+  dsn: "user:pass@tcp(host:3306)/app"
+  schema: app
+export:
+  output_dir: ./output/data/
+  format: csv             # csv | sql | xlsx | tsv
+  tables:
+    include: ["*"]
+```
+
+Before reading any data the command extracts only the core objects (tables,
+columns, primary keys) through the database's YAML metadata profile, so a
+peripheral dictionary difference (missing view/package/system views) never
+blocks a data export. Run with `--log-level debug` to see every executed
+metadata SQL, its binds and row counts; `owl-migrate show-query <type>` and
+`owl-migrate profile test` print and dry-run the same queries (see
+[元数据查询方案](metadata-profiles.md)).
 
 Key features:
 
@@ -200,7 +236,7 @@ Key features:
 - **Column projection & rename**: `export.columns.include` (list order = output order) + `rename`; migrate auto-created tables match the CSV column set exactly; primary keys must survive projection.
 - **Fallback to LIMIT**: Tables without primary keys use LIMIT-only pagination (less efficient but works for any table).
 - **Parallel export**: Multiple tables exported concurrently (controlled by `export.parallel.max_workers`).
-- **Binary data handling**: BLOB/BYTEA/RAW columns are hex-encoded in CSV.
+- **Binary data handling**: BLOB/BYTEA/RAW columns are hex-encoded in CSV, TSV and SQL output.
 - **Datetime formatting**: Timestamps are exported in compact `yyyyMMddHHmmss` format.
 - **RFC 4180 CSV**: Values containing delimiters, quotes, or newlines are properly quoted.
 - **Continue on error**: By default, one failing table doesn't abort the entire export (table-level error isolation).
@@ -215,6 +251,9 @@ Output files by format:
 | TSV | `{schema}.{table}.tsv` |
 
 The format is controlled by `export.format` in the config file (`csv`, `sql`, `xlsx`, or `tsv`).
+Online export writes SQL in the **source** database's dialect; the offline modes
+(`-d` / `--xlsx`) use `ddl.target_dialect` for SQL output and default to PostgreSQL
+when it is unset.
 
 The old `export` command is now `export data`.
 
@@ -479,15 +518,28 @@ By default, a JSON report is written to `./output/migration_report.json`:
 
 ## owl-migrate profile
 
-Inspect, export, validate, and live-test YAML metadata query & canonical IR (`SchemaModel`) mapping profiles. Every SQL-catalog database (MySQL, Oracle, PostgreSQL, GoldenDB MySQL/Oracle, OceanBase, Dameng, and custom JDBC databases) executes directly from these profiles.
+Inspect, export, validate, and live-test YAML metadata query & canonical IR (`SchemaModel`) mapping profiles. Every SQL-catalog database (MySQL, Oracle, PostgreSQL, GoldenDB MySQL/Oracle, OceanBase, Dameng, and custom JDBC databases) executes directly from these profiles — see [元数据查询方案（YAML Profile）](metadata-profiles.md) for the file format.
 
 ```
 Usage:
   owl-migrate profile list
-  owl-migrate profile dump <name> [-o <file>]
-  owl-migrate profile validate <file>
-  owl-migrate profile test <name> -c <config> [--object tables|columns|...] [--limit 10]
+  owl-migrate profile dump <dialect> [-o <file>]
+  owl-migrate profile validate <file.yaml>
+  owl-migrate profile test <dialect> [flags]
   owl-migrate profile ir-fields
+```
+
+`profile test` flags:
+
+```
+  -c, --config string   config whose source is used for the live test (default ./migrate.yaml)
+      --dsn string      override source DSN
+      --schema string   override source schema
+      --file string     test a draft YAML profile file without saving it
+      --object string   schemas|tables|columns|primary_keys|indexes|foreign_keys|views|mviews|
+                        sequences|synonyms|triggers|functions|packages|package_bodies (default "tables")
+      --limit int       max sample rows to fetch (default 10)
+      --channel         native | agent | auto (global flag; agent-only databases such as dm need it)
 ```
 
 Examples:
@@ -502,8 +554,12 @@ owl-migrate profile dump goldendb-mysql -o ~/.owl/migrate/profiles/goldendb-mysq
 # Validate custom YAML syntax, inheritance chain, and IR mapping field names
 owl-migrate profile validate ~/.owl/migrate/profiles/goldendb-mysql.yaml
 
-# Live-test a single metadata query against the source configured in migrate.yaml
+# Live-test a single metadata query against the source configured in migrate.yaml:
+# prints the effective SQL, raw sample rows and the mapped IR structs
 owl-migrate profile test goldendb-mysql -c ./migrate.yaml --object tables --limit 5
+
+# Dry-run an edited draft before saving it into ~/.owl/migrate/profiles/
+owl-migrate profile test goldendb-mysql -c ./migrate.yaml --object views --file ./my-goldendb.yaml
 
 # Show all canonical SchemaModel IR fields available for YAML mapping
 owl-migrate profile ir-fields
@@ -511,10 +567,50 @@ owl-migrate profile ir-fields
 
 ## owl-migrate show-query
 
-Print the resolved metadata extraction SQL (and optional fallback queries / IR mappings) from the active YAML profile for a database dialect.
+Print the exact metadata SQL (plus fallback queries and error policy) a dialect
+will execute, read from its resolved YAML profile:
+
+```
+Usage:
+  owl-migrate show-query <dialect> [object-type] [flags]
+
+Flags:
+      --yaml   output the full resolved metadata profile as YAML (with IR field mappings)
+```
 
 ```bash
-owl-migrate show-query --dialect goldendb-mysql --object tables
-owl-migrate show-query --dialect goldendb-oracle --yaml
+owl-migrate show-query goldendb-mysql            # every object type
+owl-migrate show-query goldendb-mysql tables     # one object type, with its fallback SQL
+owl-migrate show-query goldendb-oracle --yaml    # the whole resolved profile
 ```
+
+## owl-migrate serve
+
+Start the Web console (SPA + JSON API). No configuration file is needed: the
+console creates and persists its own config.
+
+```
+Usage:
+  owl-migrate serve [flags]
+
+Flags:
+      --host string              listen address (default "127.0.0.1"; binding a non-loopback
+                                 address requires --token / OWL_MIGRATE_TOKEN)
+      --port int                 listen port (default 8080)
+      --open                     open the browser after startup
+      --token string             bearer token (also OWL_MIGRATE_TOKEN)
+      --config-out string        where configs saved from the UI are written (default ~/.owl/migrate/migrate.yaml)
+      --config-dir string        reusable config library directory (default ~/.owl/migrate/configs/library/)
+      --db string                SQLite job/event store (default ~/.owl/migrate/owl-migrate.db)
+      --temp-dir string          per-job artifact directories (default ./output/temp/)
+      --master-ipc-port int      master IPC port (0 = auto-select)
+```
+
+Pages: `#/drivers`（驱动与元数据方案：Java / owl-agent.jar 体检、JDBC jar 上传、YAML
+方案编辑与在线试跑）、`#/datasources`、`#/config`、`#/metadata`、`#/export-metadata`、
+`#/ddl`、`#/select`、`#/insert`、`#/migrate`、`#/export`、`#/import`、`#/jobs`、
+`#/artifacts`、`#/ai`（AI 对话路由）. Jobs run in a worker
+subprocess of the same binary with the saved config, and progress streams to the
+page over WebSocket. The embedded documentation is served at `/docs/`. API
+reference: [api-contract.md](api-contract.md).
 

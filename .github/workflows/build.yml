@@ -39,16 +39,12 @@ jobs:
           go-version: "1.25.x"
           cache: true
 
-      # The serve package go:embeds web/docsite/ (gitignored staging) —
-      # ./... does not compile without it.
+      # web/docsite/ holds tracked placeholders; stage the real docs portal +
+      # markdown (subdirectories included) so the serve tests exercise what a
+      # release binary embeds.
       - name: Stage docs portal for go:embed
         run: |
-          set -euo pipefail
-          rm -rf web/docsite
-          mkdir -p web/docsite/docs
-          cp docs-site/index.html web/docsite/
-          cp -R docs-site/vendor web/docsite/vendor
-          cp docs/*.md web/docsite/docs/
+          bash scripts/stage-docsite.sh
 
       - name: Test (default tags)
         run: |
@@ -92,15 +88,10 @@ jobs:
           cache: true
 
       # go:embed bundles web/docsite/, but the staged markdown is gitignored.
-      # Regenerate it from docs/ + docs-site/ (mirrors `make web/docsite`).
+      # Regenerate it from docs/ + docs-site/ (same script as `make web/docsite`).
       - name: Stage docs portal for go:embed
         run: |
-          set -euo pipefail
-          rm -rf web/docsite
-          mkdir -p web/docsite/docs
-          cp docs-site/index.html web/docsite/
-          cp -R docs-site/vendor web/docsite/vendor
-          cp docs/*.md web/docsite/docs/
+          bash scripts/stage-docsite.sh
 
       # Tag build -> version from the tag (v0.8.0-rc.1 -> 0.8.0-rc.1); otherwise
       # fall back to the version hardcoded in internal/buildinfo.

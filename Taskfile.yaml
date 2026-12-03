@@ -57,20 +57,16 @@ tasks:
     desc: Alias for `task build`
     deps: [build]
 
-  # Stage the docs portal + markdown into web/docsite/ so go:embed can bundle
-  # them (go:embed cannot reference parent directories). Always regenerated.
+  # Stage the docs portal + all docs/ markdown (subdirectories included) into
+  # web/docsite/ so go:embed can bundle them (go:embed cannot reference parent
+  # directories). Always regenerated; logic lives in scripts/stage-docsite.sh.
   docsite:
     desc: Stage docs portal into web/docsite/ for go:embed (internal)
     internal: true
     run: once
     silent: true
     cmds:
-      - rm -rf web/docsite
-      - mkdir -p web/docsite/docs
-      - cp docs-site/index.html web/docsite/
-      - cp -R docs-site/vendor web/docsite/vendor
-      - cp docs/*.md web/docsite/docs/
-      - echo "Docs staged into web/docsite/ (git restore web/docsite/ before committing)"
+      - bash scripts/stage-docsite.sh
 
   # Default build: base dialects only (oracle, postgres, mysql). Product
   # dialects are opt-in via build/ob, build/og, build/gdb, build/full below.

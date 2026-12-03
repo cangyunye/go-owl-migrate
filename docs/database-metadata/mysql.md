@@ -1,8 +1,8 @@
 # MySQL 元数据查询方案
 
-> 源文件: `internal/metadata/extractor/mysql.go`
+> 执行方案: 内置 YAML Profile `mysql`（`internal/metadata/extractor/profiles/mysql.yaml`；`owl-migrate show-query mysql` 查看实际 SQL）
+> 包装器: `internal/metadata/extractor/mysql.go`（`MySQLMetadataQuerier`，转发到 YAML 引擎）
 > 目标视图: `information_schema.tables`, `information_schema.columns`, `information_schema.table_constraints`, `information_schema.key_column_usage`, `information_schema.statistics`, `information_schema.referential_constraints`, `information_schema.views`, `information_schema.triggers`
-> 功能: `MySQLMetadataQuerier`
 
 查询参数通过 `?` 占位符传入 database（schema）名称。
 

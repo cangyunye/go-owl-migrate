@@ -32,6 +32,16 @@ Override with environment variables:
 | `OWL_MIGRATE_DB_PATH` | SQLite database (serve mode) | `~/.owl/migrate/owl-migrate.db` |
 | `OWL_MIGRATE_LOG_DIR` | Log directory | `~/.owl/migrate/logs` |
 
+工具级的全局状态都挂在 `OWL_MIGRATE_HOME` 下，CLI 与 Web（含任务 worker 子进程）共用：
+
+| 路径 | 内容 |
+|------|------|
+| `profiles/<type>.yaml` | 全局 YAML 元数据查询方案（覆写内置 / 新增数据库，可带 `jdbc:` 段）；见 [metadata-profiles.md](metadata-profiles.md) |
+| `jars/` | 网页上传的 JDBC 驱动 jar 与 `owl-agent.jar` 的默认存放目录 |
+| `agent.yaml` | 全局 agent 通道设置：`jars_dir` / `agent_jar` / `java_home` |
+| `datasources/` | Web 数据源档案（DSN 加密存储） |
+| `configs/library/` | Web 配置库 |
+
 Project-level outputs (DDL, SELECT, INSERT, data export, checkpoints) remain
 CWD-relative under `./output/` and are controlled by CLI flags (`-o`, `--temp-dir`).
 
@@ -45,8 +55,9 @@ general:
 
 metadata:
   type: database                            # "csv" | "xlsx" | "database"
-  profile: ""                               # optional YAML profile name or path overriding the default DB metadata profile
-  profiles_dir: ""                          # optional extra directory of *.yaml profiles (loaded over ~/.owl/migrate/profiles/)
+  profile: ""                               # 可选：自定义 YAML 元数据方案的“文件路径”，仅对本次配置生效（临时覆写，
+                                            # 不写入 ~/.owl/migrate/profiles/）。长期覆写请用 owl-migrate profile dump -o
+                                            # 或 Web「驱动与方案」页；详见 metadata-profiles.md
   csv:
     path: ./metadata/                       # required when type=csv
     delimiter: ","                          # CSV field delimiter (default: ",")
@@ -59,7 +70,8 @@ metadata:
     data_output_dir: ./output/data/          # @sheet data CSV output
 
 agent:                                      # 全局 agent 通道默认（source/target 未单独配置时生效）
-  jars_dir: ""                              # owl-agent.jar 与驱动 jar 的检索目录（留空 = 当前目录）
+  jars_dir: ""                              # owl-agent.jar 与驱动 jar 的检索目录（留空 = 取全局 agent.yaml 的 jars_dir，
+                                            # 再回退 ~/.owl/migrate/jars（已存在时）与当前工作目录）
   agent_jar: ""                             # owl-agent.jar 显式路径（可选；缺失时首次 agent 连接自动下载）
   java_home: ""                             # JRE 路径（留空 = 用 PATH 里的 java）
   # jar 自动下载源可用环境变量 OWLJDBC_AGENT_JAR_URL 覆盖（内网镜像）。
@@ -119,7 +131,8 @@ target:
 
 ddl:
   target_dialect: mysql                     # Target DDL dialect（可省略：缺省时继承 target.type，
-                                            # postgresql/mariadb 等别名自动归一）
+                                            # postgresql/mariadb 等别名自动归一）。仅 export ddl / gen-select /
+                                            # migrate 需要；纯数据导出配置无需填写
   source_dialect: ""                        # Source dialect for cross-dialect type conversion (CSV/xlsx 元数据时必填)
   output_dir: ./output/ddl/                 # Output directory for DDL files
   include_if_not_exists: true               # Add IF NOT EXISTS
@@ -317,14 +330,15 @@ Requires:
 | `auto` | native 驱动已编译 → native（连接失败报错不回退）；驱动未编译或该类型无 native 驱动 → 自动走 owljdbc agent |
 | `agent` | 强制走 owljdbc agent（JVM sidecar + JDBC 驱动） |
 
-**Agent 通道需要两样东西**（放到 `agent.jars_dir`，默认当前工作目录）：
+**Agent 通道需要两样东西**（放入 jar 检索目录：`agent.jars_dir` → 全局
+`jars_dir` → `~/.owl/migrate/jars` → 当前工作目录；Web 端可直接在「驱动与方案」页上传）：
 
 1. `owl-agent.jar`（JVM sidecar）——**缺失时首次 agent 连接自动从
    [owljdbc release](https://github.com/cangyunye/owljdbc/releases) 下载**（3 次重试）；
    无网络环境会打印手动下载指引，也可用 `OWLJDBC_AGENT_JAR_URL` 指向内网镜像。
 2. 目标数据库的 JDBC 驱动 jar（如 `ojdbc8.jar`、`mysql-connector-j-*.jar`、
-   `opengauss-jdbc-*.jar`、`oceanbase-client-*.jar`）——自备或
-   `bash owljdbc/scripts/fetch-jars.sh` 下载常用三个。
+   `opengauss-jdbc-*.jar`、`oceanbase-client-*.jar`）——从数据库厂商官网下载后放入
+   检索目录；「驱动与方案」页会按方案声明的 `jar_globs` 提示还缺哪个文件。
 
 `dm` / `kingbase` / `timesten` 等没有 Go 原生驱动的数据库**只能走 agent 通道**
 （`auto` 会自动落到 agent）；`sqlite3` / `duckdb` 无 JDBC 等价物，不参与回退。
@@ -333,8 +347,17 @@ serve 端 `GET /api/v1/capabilities` 可查询当前部署对每个类型的实�
 ### 外部 profile 注册（owljdbc.profiles）—— 新数据库免改代码接入
 
 **适用**：没有 Go 原生驱动、但提供标准 JDBC 驱动，且 SQL/字典与 Oracle、MySQL、
-PostgreSQL 三大族之一兼容的数据库（国产库绝大多数属于此类）。在配置里注册一段
+PostgreSQL 三大族之一兼容的数据库（国产库绝大多数属于此类）。注册一段
 profile + 放一个驱动 jar 即可接入 agent 通道，无需改代码、重新编译。
+
+注册有两种方式，字段完全相同：
+
+- **配置内注册（本节）**：写在当前 `migrate.yaml` 的 `owljdbc.profiles`，只解决
+  **连接**，且随这一份配置生效；
+- **全局方案注册（推荐）**：写成 `~/.owl/migrate/profiles/<type>.yaml`，在同一个
+  YAML 里用 `jdbc:` 段声明连接、用 `queries:` 段声明元数据查询。保存即被所有
+  配置、CLI 与 serve（含 worker 子进程）识别，并可在 Web「驱动与方案」页在线
+  编辑、试跑。写法见 [元数据查询方案（YAML Profile）](metadata-profiles.md)。
 
 #### 注册字段
 
@@ -400,12 +423,18 @@ source:
 
 #### 生效位置与 Web 端
 
-- **CLI**：所有命令在读取配置时注册，随用随生效。
-- **serve**：上传 YAML、`PUT /api/v1/config`、激活配置即时生效；迁移任务的
-  worker 子进程经同一配置文件重新注册，跨进程一致。
-- **Web 表单**：注册的类型自动出现在「源/目标数据库类型」下拉中；**结构化填写**
-  弹窗按内置类型推断字段，自定义类型建议直接把 DSN 粘贴到 DSN 输入框。
+- **CLI**：所有命令在读取配置时注册，随用随生效；`~/.owl/migrate/profiles/*.yaml`
+  里带 `jdbc:` 段的方案在每次加载配置时一并注册。
+- **serve**：上传 YAML、`PUT /api/v1/config`、激活配置即时生效；在「驱动与方案」页
+  保存方案即时热注册；迁移任务的 worker 子进程经同一配置文件与同一全局方案目录
+  重新注册，跨进程一致。
+- **Web 表单**：注册的类型自动出现在「源/目标数据库类型」下拉中；结构化填写弹窗
+  按类型的 `dsn_syntax` 推断字段（自定义类型同样适用），缺 JAR 时会给出所需
+  文件名 glob 与上传入口。
 - `GET /api/v1/capabilities` 会列出注册类型的驱动 jar 探测结果。
+- 驱动 jar 的检索顺序：全局设置里的 `jars_dir`（`~/.owl/migrate/agent.yaml`，可在
+  「驱动与方案」页修改）→ 当前配置的 `agent.jars_dir` → `~/.owl/migrate/jars`
+  （该目录已存在时）→ 当前工作目录。网页上传的 jar 默认存入 `~/.owl/migrate/jars`。
 
 #### 目标端注意事项
 
@@ -418,12 +447,12 @@ MySQL 兼容库填 `mysql`、PG 兼容库填 `postgres`）。`family` 与 `ddl.t
 
 | 现象 | 原因与处理 |
 |------|-----------|
-| `unsupported database type` | 该命令的配置里没有 `owljdbc.profiles` 注册段（注册随配置走，不是全局注册表） |
+| `unsupported database type` | 该类型既不在当前配置的 `owljdbc.profiles` 里，也不在全局方案目录 `~/.owl/migrate/profiles/` 里。用 `owl-migrate profile list` 确认；或在 Web「驱动与方案」页新增 |
 | `no jar matching ...` | `jar_globs` 没匹配到 `agent.jars_dir` 里的文件；核对文件名与 glob |
 | `owl.agent.Main` 找不到 / agent jar 相关报错 | owl-agent.jar 缺失；首次连接会自动下载，离线环境按报错指引手动放置或用 `OWLJDBC_AGENT_JAR_URL` 指向内网镜像 |
 | 连接认证失败但账密正确 | 检查 `dsn_syntax` 是否选对；`url` 语法下密码特殊字符需百分号转义 |
 | 语法错（如 MySQL 报双引号标识符错） | `family` 选错族；确认该库兼容的是 oracle/mysql/postgres 哪一族 |
-| 元数据抽取报列不存在（如 collation） | 属字典差异；三大族内置 querier 已含窄字典降级，若仍报错请反馈库型号 |
+| 元数据抽取报列不存在（如 collation） | 属字典差异。内置方案已带降级 SQL；仍报错时可用 `owl-migrate profile dump <type> -o ~/.owl/migrate/profiles/<type>.yaml` 只覆写出错的那条查询，或在 Web「驱动与方案」页在线试跑定位（见 metadata-profiles.md） |
 
 ## Table Filtering
 
@@ -508,9 +537,14 @@ The config loader validates:
 
 1. `metadata.type` must be `csv`, `xlsx`, or `database`
 2. When `metadata.type` is `database`, `source.type` and `source.dsn` are required
-3. `ddl.target_dialect` must be a valid dialect name; when omitted it is
-   inherited from `target.type`（`postgresql`/`mariadb` 等别名自动归一），
-   二者都缺时才报 `ddl.target_dialect is required`
+3. `ddl.target_dialect` (if set) must be a valid dialect name; when omitted it is
+   inherited from `target.type`（`postgresql`/`mariadb` 等别名自动归一）。
+   只有**会生成目标方言 SQL 的命令**才要求它：`export ddl`、`gen-select`、
+   `migrate`（建表或 `--sql-out` 时）；此时若 `ddl.target_dialect` 与
+   `target.type` 都缺，报 `ddl.target_dialect is required for <command>`。
+   纯源端流程（`export data`、`export-metadata`、`validate`、`profile test`、
+   `show-query`）不需要任何目标方言——只有 `metadata` + `source`（+ `export`）
+   段的配置即可直接加载
 4. `ddl.source_dialect` (if set) must be a valid dialect name
 5. `import.batch.error_policy` must be `stop`, `skip_row`, or `log_only`
 6. `source.compat_mode` / `target.compat_mode` (if set) must be `mysql` or `oracle`
@@ -521,8 +555,13 @@ The config loader validates:
 oracle, postgres, mysql,
 goldendb, goldendb-mysql, goldendb-oracle,
 oceanbase, oceanbase-mysql, oceanbase-oracle,
-panweidb, opengaussdb
+panweidb, panweidb-mysql, panweidb-oracle,
+opengaussdb, opengaussdb-mysql, opengaussdb-oracle,
+sqlite3, duckdb
 ```
+
+`owljdbc.profiles` 注册的外部类型（`dm`、`kingbase`、自定义库等）没有自己的
+DDL 方言，作为 `target.type` 时按其 `family` 归一到 `oracle` / `mysql` / `postgres`。
 
 ### Valid Metadata Types
 
