@@ -25,6 +25,11 @@
 
 import { escapeHtml, modalFocus } from '../util.js';
 import { dsModal } from './datasources.js';
+import {
+    fetchCapabilities,
+    populateGroupedDialectSelect,
+    renderChannelGuidanceHTML,
+} from '../capabilities.js';
 
 const MASK_RE = /\*/;
 
@@ -33,6 +38,7 @@ let allScenarios = [];
 let dsnExamples = {};
 let dsnFamilies = {};   // dialect -> family key (mysql/oracle/postgres/oceanbase/file)
 let dsnFields = {};     // family key -> {db_label, db_placeholder, port, builder, has_cluster}
+let capData = null;     // GET /api/v1/capabilities cache for Native/Agent guidance
 let activeScenario = null;
 let previewTimer = null;
 /* DSN structured-editing modal state (persists across re-renders). */
@@ -188,6 +194,7 @@ export async function render(root /*Element*/, params) {
         formEl.innerHTML = '';
         activeScenario.fields.forEach(f => formEl.appendChild(buildField(f)));
         applyConditions();
+        refreshChannelGuides();
     }
 
     function buildField(f) {
@@ -196,7 +203,11 @@ export async function render(root /*Element*/, params) {
         wrap.dataset.name = f.name;
         if (f.show_when) {
             wrap.dataset.condField = f.show_when.field;
-            wrap.dataset.condValue = f.show_when.value;
+            if (Array.isArray(f.show_when.values) && f.show_when.values.length) {
+                wrap.dataset.condValues = f.show_when.values.join(',');
+            } else {
+                wrap.dataset.condValue = f.show_when.value || '';
+            }
         }
 
         const label = document.createElement('label');
@@ -206,13 +217,17 @@ export async function render(root /*Element*/, params) {
         let input;
         if (f.type === 'select') {
             input = document.createElement('select');
-            (f.options || []).forEach(opt => {
-                const o = document.createElement('option');
-                o.value = opt;
-                o.textContent = opt;
-                if (opt === f.default) o.selected = true;
-                input.appendChild(o);
-            });
+            if ((f.name === 'source_type' || f.name === 'target_type') && capData) {
+                populateGroupedDialectSelect(input, f.options || [], capData, f.default || '');
+            } else {
+                (f.options || []).forEach(opt => {
+                    const o = document.createElement('option');
+                    o.value = opt;
+                    o.textContent = opt === '' ? '— 自动探测 —' : opt;
+                    if (opt === f.default) o.selected = true;
+                    input.appendChild(o);
+                });
+            }
         } else {
             input = document.createElement('input');
             input.type = 'text';
@@ -229,7 +244,16 @@ export async function render(root /*Element*/, params) {
         label.htmlFor = input.id;
         if (f.required) input.setAttribute('aria-required', 'true');
         input.addEventListener('input', () => { clearFieldError(wrap); schedulePreview(); });
-        input.addEventListener('change', () => { clearFieldError(wrap); applyConditions(); refreshDSNHints(); schedulePreview(); });
+        input.addEventListener('change', async () => {
+            clearFieldError(wrap);
+            applyConditions();
+            refreshDSNHints();
+            if (f.name === 'agent_jars_dir') {
+                capData = await fetchCapabilities(true, input.value.trim());
+            }
+            refreshChannelGuides();
+            schedulePreview();
+        });
         wrap.appendChild(input);
 
         if (isDSN(f.name)) {
@@ -272,8 +296,24 @@ export async function render(root /*Element*/, params) {
         help.textContent = f.help || '';
         wrap.appendChild(help);
 
+        if (f.name === 'source_channel' || f.name === 'target_channel') {
+            const guide = document.createElement('div');
+            guide.className = 'cfg-cap-guide';
+            guide.dataset.side = f.name === 'source_channel' ? 'source' : 'target';
+            wrap.appendChild(guide);
+        }
+
         if (isDSN(f.name)) updateDSNHint(f, wrap);
         return wrap;
+    }
+
+    function refreshChannelGuides() {
+        formEl.querySelectorAll('.cfg-cap-guide').forEach(el => {
+            const side = el.dataset.side;
+            const typeEl = formEl.querySelector(`[name="${side}_type"]`);
+            const chEl = formEl.querySelector(`[name="${side}_channel"]`);
+            el.innerHTML = renderChannelGuidanceHTML(capData, typeEl ? typeEl.value : '', chEl ? chEl.value : 'auto');
+        });
     }
 
     /* Show a per-dialect DSN format hint under the DSN input, driven by the
@@ -301,7 +341,15 @@ export async function render(root /*Element*/, params) {
     function applyConditions() {
         formEl.querySelectorAll('.field[data-cond-field]').forEach(wrap => {
             const ctl = formEl.querySelector(`[name="${wrap.dataset.condField}"]`);
-            const visible = ctl && ctl.value === wrap.dataset.condValue;
+            let visible = false;
+            if (ctl) {
+                if (wrap.dataset.condValues) {
+                    const allowed = wrap.dataset.condValues.split(',');
+                    visible = allowed.includes(ctl.value);
+                } else {
+                    visible = ctl.value === wrap.dataset.condValue;
+                }
+            }
             wrap.classList.toggle('hidden', !visible);
         });
     }
@@ -317,11 +365,18 @@ export async function render(root /*Element*/, params) {
             const typeInput = formEl.querySelector(`[name="${typeName}"]`);
             const schemaInput = formEl.querySelector(`[name="${schemaName}"]`);
             const dsnInput = formEl.querySelector(`[name="${dsnFieldName}"]`);
+            const chInput = formEl.querySelector(`[name="${side}_channel"]`);
+            const cmInput = formEl.querySelector(`[name="${side}_compat_mode"]`);
+            const jdInput = formEl.querySelector('[name="agent_jars_dir"]');
             if (typeInput && resp.type) typeInput.value = resp.type;
             if (schemaInput && resp.schema) schemaInput.value = resp.schema;
             if (dsnInput) dsnInput.value = resp.ref || ('datasource:' + name);
+            if (chInput && resp.channel) chInput.value = resp.channel;
+            if (cmInput && resp.compat_mode) cmInput.value = resp.compat_mode;
+            if (jdInput && resp.agent_jars_dir && !jdInput.value) jdInput.value = resp.agent_jars_dir;
             applyConditions();
             refreshDSNHints();
+            refreshChannelGuides();
             schedulePreview();
             window.toast.ok('已选用数据源：' + name, '');
         }
@@ -801,18 +856,23 @@ export async function render(root /*Element*/, params) {
         if (!dsn) { setStatus('请先填写 DSN', 'fail'); return; }
         setStatus('连接中…', 'pending');
         try {
-            const chName = side === 'source' ? 'source_channel' : 'target_channel';
-            const chInput = formEl.querySelector(`[name="${chName}"]`);
+            const chInput = formEl.querySelector(`[name="${side}_channel"]`);
+            const cmInput = formEl.querySelector(`[name="${side}_compat_mode"]`);
+            const jdInput = formEl.querySelector('[name="agent_jars_dir"]');
             const resp = await window.api.post('/api/v1/conn/test', {
                 type: typeInput ? typeInput.value : '',
                 dsn,
                 schema: schemaInput ? schemaInput.value : '',
-                channel: chInput ? chInput.value : '',
+                channel: chInput ? chInput.value : 'auto',
+                compat_mode: cmInput ? cmInput.value : '',
+                agent_jars_dir: jdInput ? jdInput.value.trim() : '',
             });
             if (resp.error) {
                 setStatus('✗ ' + resp.error, 'fail');
+                if (resp.hint) window.toast.warn('排障建议（通道：' + (resp.resolved_channel || '-') + '）', resp.hint);
             } else {
-                setStatus('✓ 连接成功 ' + (resp.latency != null ? resp.latency + 'ms' : ''), 'ok');
+                const chTag = resp.resolved_channel ? ' [' + resp.resolved_channel + ']' : '';
+                setStatus('✓ 连接成功' + chTag + ' ' + (resp.latency != null ? resp.latency + 'ms' : ''), 'ok');
                 enableSchemaSelect(side, resp.schemas || []);
             }
         } catch (e) {
@@ -997,6 +1057,7 @@ export async function render(root /*Element*/, params) {
         });
         applyConditions();
         refreshDSNHints();
+        refreshChannelGuides();
     }
 
     function applyConfigResp(resp) {
@@ -1152,8 +1213,12 @@ export async function render(root /*Element*/, params) {
 
     /* ── load scenarios, choose initial, render lib ──────────── */
     try {
-        const data = await window.api.get('/api/v1/scenarios');
+        const [data, caps] = await Promise.all([
+            window.api.get('/api/v1/scenarios'),
+            fetchCapabilities(),
+        ]);
         if (!root.isConnected) return;
+        capData = caps;
         allScenarios = data.scenarios || [];
         dsnExamples = data.dsn_examples || {};
         dsnFamilies = data.dsn_families || {};

@@ -18,6 +18,11 @@
    ============================================================ */
 
 import { escapeHtml } from '../util.js';
+import {
+    fetchCapabilities,
+    populateGroupedDialectSelect,
+    renderChannelGuidanceHTML,
+} from '../capabilities.js';
 
 let dsnExamples = {};
 
@@ -61,6 +66,11 @@ export async function render(root /*Element*/, params) {
         +   '<div class="field hidden" id="f-db-type">'
         +     '<label>数据库类型</label>'
         +     '<select id="m-src-type"></select>'
+        +   '</div>'
+        +   '<div class="field hidden" id="f-db-channel">'
+        +     '<label>连接通道</label>'
+        +     '<select id="m-src-channel"><option value="auto">auto（推荐：有原生走原生，缺失走 Agent）</option><option value="native">native（仅原生 Go 驱动）</option><option value="agent">agent（强制 JDBC Agent）</option></select>'
+        +     '<div id="m-cap-guide"></div>'
         +   '</div>'
         +   '<div class="field hidden" id="f-db-dsn">'
         +     '<label>数据库 DSN</label>'
@@ -118,11 +128,14 @@ export async function render(root /*Element*/, params) {
     const xlsxPath = root.querySelector('#m-xlsx-path');
     const xlsxField = root.querySelector('#f-xlsx');
     const srcType = root.querySelector('#m-src-type');
+    const srcChannel = root.querySelector('#m-src-channel');
+    const capGuideEl = root.querySelector('#m-cap-guide');
     const dsnInput = root.querySelector('#m-src-dsn');
     const dsPick = root.querySelector('#m-ds-pick');
     const schemaInput = root.querySelector('#m-src-schema');
     const hint = root.querySelector('#m-dsn-hint');
-    const dbFields = ['f-db-type', 'f-db-dsn', 'f-db-schema'].map(id => root.querySelector('#' + id));
+    const dbFields = ['f-db-type', 'f-db-channel', 'f-db-dsn', 'f-db-schema'].map(id => root.querySelector('#' + id));
+    let capData = null;
     const statusEl = root.querySelector('#meta-status');
     const tablesPanel = root.querySelector('#tables-panel');
     const tableCount = root.querySelector('#table-count');
@@ -150,12 +163,15 @@ export async function render(root /*Element*/, params) {
         dbFields.forEach(el => el.classList.toggle('hidden', !isDB));
     }
 
-    /* ── DSN hint ───────────────────────────────────────────── */
+    /* ── DSN hint + Native/Agent guidance ──────────────────── */
     function updateDsnHint() {
         const dialect = srcType.value;
         const example = dsnExamples[dialect];
         hint.textContent = example ? '格式示例：' + dsnExamples[dialect] : '';
         hint.classList.toggle('has-example', !!example);
+        if (capGuideEl) {
+            capGuideEl.innerHTML = renderChannelGuidanceHTML(capData, dialect, srcChannel ? srcChannel.value : 'auto');
+        }
     }
 
     /* ── payload builder ─────────────────────────────────────── */
@@ -171,6 +187,7 @@ export async function render(root /*Element*/, params) {
                 type: srcType.value,
                 dsn: dsnInput.value,
                 schema: schemaInput.value,
+                channel: srcChannel ? srcChannel.value : 'auto',
             };
         }
         return payload;
@@ -332,21 +349,21 @@ export async function render(root /*Element*/, params) {
     pagerPrev.addEventListener('click', () => { page--; applyFilterAndPage(); });
     pagerNext.addEventListener('click', () => { page++; applyFilterAndPage(); });
 
-    /* ── populate dialect select + hint from scenarios ───────── */
+    /* ── populate grouped dialect select + capabilities ─────── */
     try {
-        const data = await window.api.get('/api/v1/scenarios');
+        const [data, caps] = await Promise.all([
+            window.api.get('/api/v1/scenarios'),
+            fetchCapabilities(),
+        ]);
+        capData = caps;
         dsnExamples = data.dsn_examples || {};
         const dialects = ((data.scenarios && data.scenarios[0] && data.scenarios[0].fields)
             .find(f => f.name === 'source_type') || {}).options || [];
-        dialects.forEach(d => {
-            const o = document.createElement('option');
-            o.value = d;
-            o.textContent = d;
-            srcType.appendChild(o);
-        });
+        populateGroupedDialectSelect(srcType, dialects, capData, 'mysql');
     } catch (e) {
         window.toast && window.toast.err('加载数据库类型失败', e && e.message || '');
     }
+    if (srcChannel) srcChannel.addEventListener('change', updateDsnHint);
 
     /* ── prefill from the current config (values include the resolved DSN) ── */
     try {
@@ -359,6 +376,7 @@ export async function render(root /*Element*/, params) {
             if (vs.source_type) srcType.value = vs.source_type;
             if (vs.source_dsn) dsnInput.value = vs.source_dsn;
             if (vs.source_schema) schemaInput.value = vs.source_schema;
+            if (vs.source_channel && srcChannel) srcChannel.value = vs.source_channel;
         }
     } catch (e) { /* config prefill is best-effort; leave fields blank */ }
 
@@ -380,7 +398,9 @@ export async function render(root /*Element*/, params) {
                 const p = await window.api.post('/api/v1/datasources/' + encodeURIComponent(this.value) + '/pick', {});
                 if (p.type) srcType.value = p.type;
                 if (p.schema && !schemaInput.value) schemaInput.value = p.schema;
+                if (p.channel && srcChannel) srcChannel.value = p.channel;
                 dsnInput.value = p.ref || ('datasource:' + this.value);
+                updateDsnHint();
                 hint.textContent = '已选数据源 ' + this.value + '，DSN 由服务端解密';
                 hint.classList.add('has-example');
             } catch (e) {

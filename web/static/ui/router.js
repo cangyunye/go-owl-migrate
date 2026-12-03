@@ -20,6 +20,7 @@ import { render as renderExportMetadata } from './views/exportMetadata.js';
 import { render as renderMetadata } from './views/metadata.js';
 import { render as renderConfig } from './views/config.js';
 import { render as renderDataSources } from './views/datasources.js';
+import { render as renderDrivers } from './views/drivers.js';
 import { render as renderAIChat } from './views/aiChat.js';
 
 /* ── jobUI singleton originals ────────────────────────────────
@@ -39,6 +40,7 @@ const NAV = [
     { route: '/ai', active: '/ai', title: 'AI 助手' },
     { route: '/config', active: '/config', title: '配置' },
     { route: '/datasources', active: '/datasources', title: '数据源' },
+    { route: '/drivers', active: '/drivers', title: '驱动与方案' },
     { route: '/metadata', active: '/metadata', title: '元数据' },
     { route: '/export-metadata', active: '/export-metadata', title: '元数据导出' },
     { route: '/ddl', active: '/ddl', title: 'DDL' },
@@ -56,6 +58,7 @@ const routes = [
     { re: /^\/$/, render: renderHome, active: '/', title: '首页' },
     { re: /^\/config$/, render: renderConfig, active: '/config', title: '配置' },
     { re: /^\/datasources$/, render: renderDataSources, active: '/datasources', title: '数据源' },
+    { re: /^\/drivers$/, render: renderDrivers, active: '/drivers', title: '驱动与方案' },
     { re: /^\/ai$/, render: renderAIChat, active: '/ai', title: 'AI 助手' },
     { re: /^\/metadata$/, render: renderMetadata, active: '/metadata', title: '元数据' },
     { re: /^\/jobs$/, render: renderJobs, active: '/jobs', title: '任务' },
@@ -108,7 +111,9 @@ function route(hash) {
         window.jobUI.ws = null;
     }
 
-    const path = (hash || '').replace(/^#/, '') || '/';
+    const rawHash = (hash || '').replace(/^#/, '') || '/';
+    const qIdx = rawHash.indexOf('?');
+    const path = qIdx >= 0 ? rawHash.slice(0, qIdx) : rawHash;
     const viewEl = document.getElementById('view');
     if (!viewEl) return;
 

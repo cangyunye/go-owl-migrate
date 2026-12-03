@@ -44,8 +44,12 @@ export function render(root /*Element*/, params) {
         /* ── 在线导出 ─────────────────────────────────────────── */
         + '<div id="mode-online">'
         +   '<div class="panel reveal" style="--i:2">'
-        +     '<div class="panel-head"><span class="panel-title">在线导出（需要源库连接）</span></div>'
-        +     '<p class="panel-desc">游标分页读取源库，并行写入 CSV / SQL / XLSX。任务进度实时推送。</p>'
+        +     '<div class="panel-head">'
+        +       '<span class="panel-title">在线导出（需要源库连接）</span>'
+        +       '<a href="#/config?scenario=export" class="btn-ghost btn-sm">修改导出配置</a>'
+        +     '</div>'
+        +     '<div id="exp-cfg-summary" class="summary-strip" style="display:none"></div>'
+        +     '<p class="panel-desc">导出前仅按需提取表/列/主键（不依赖视图/包等外围字典），再并行写入 CSV / SQL / XLSX / TSV。</p>'
         +     '<div class="form-actions" style="border-top:none;margin-top:0;padding-top:0">'
         +       '<button class="btn-primary" id="btn-start" type="button">'
         +         '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>'
@@ -126,6 +130,28 @@ export function render(root /*Element*/, params) {
         const mode = root.querySelector('#off-mode').value;
         root.querySelector('#f-off-csv').classList.toggle('hidden', mode !== 'csv');
         root.querySelector('#f-off-xlsx').classList.toggle('hidden', mode !== 'xlsx');
+    }
+
+    async function loadActiveSummary() {
+        const box = root.querySelector('#exp-cfg-summary');
+        if (!box) return;
+        try {
+            const cur = await window.api.get('/api/v1/config/current');
+            const vs = (cur && cur.values) || {};
+            if (!cur || cur.empty || !vs.source_type) {
+                box.style.display = 'block';
+                box.innerHTML = '<div><div class="summary-kv-k">当前配置状态</div><div class="summary-kv-v" style="color:var(--amber)">尚未配置源库 — <a href="#/config?scenario=export" class="cap-link">前往配置页设置 →</a></div></div>';
+                return;
+            }
+            box.style.display = 'grid';
+            const profLink = '#/drivers?profile=' + encodeURIComponent(vs.source_type === 'goldendb' ? 'goldendb-mysql' : vs.source_type);
+            box.innerHTML = ''
+                + '<div><div class="summary-kv-k">源数据库 / 通道</div><div class="summary-kv-v mono">' + escapeHtml(vs.source_type) + ' · ' + escapeHtml(vs.source_channel || 'auto') + '</div></div>'
+                + '<div><div class="summary-kv-k">源 Schema</div><div class="summary-kv-v mono">' + escapeHtml(vs.source_schema || '-') + '</div></div>'
+                + '<div><div class="summary-kv-k">导出格式 / 分页</div><div class="summary-kv-v mono">' + escapeHtml(vs.export_format || 'csv') + ' · ' + escapeHtml(vs.export_batch_method || 'cursor') + '</div></div>'
+                + '<div><div class="summary-kv-k">表范围</div><div class="summary-kv-v mono">' + escapeHtml(vs.tables || '*') + '</div></div>'
+                + '<div><div class="summary-kv-k">元数据查询方案</div><div class="summary-kv-v"><a href="' + profLink + '" class="cap-link">查看 / 试跑 YAML →</a></div></div>';
+        } catch (e) { /* best-effort */ }
     }
 
     async function startExport() {
@@ -218,4 +244,5 @@ export function render(root /*Element*/, params) {
     window.jobUI.bind('#progress-log');
 
     switchMode('online');
+    loadActiveSummary();
 }
