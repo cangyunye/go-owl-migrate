@@ -1,6 +1,6 @@
 # CLI Commands
 
-Version: `0.8.0-rc.2`
+Version: `0.8.0`
 
 ## Global Flags
 
@@ -71,7 +71,7 @@ Usage:
 Output for a full build (`-tags "ob og gdb"`, the flavor the release binaries use):
 
 ```
-owl-migrate 0.8.0-rc.2 (commit: bba6930, built: 2026-12-03 10:26:58)
+owl-migrate 0.8.0 (commit: bba6930, built: 2026-12-03 10:26:58)
   commit:       bba6930
   built:        2026-12-03 10:26:58
   drivers:      postgres, mysql, oracle, opengauss, oboracle
@@ -83,7 +83,7 @@ A base build (`make build`, no tags) reports the gap instead of failing at
 connect time:
 
 ```
-owl-migrate 0.8.0-rc.2
+owl-migrate 0.8.0
   commit:       unknown
   built:        unknown
   drivers:      postgres, mysql, oracle

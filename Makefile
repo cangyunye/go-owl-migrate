@@ -7,7 +7,7 @@ GO := go
 
 COMMIT_ID := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_TIME := $(shell date "+%Y-%m-%d %H:%M:%S")
-LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=0.8.0-rc.2' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=$(COMMIT_ID)' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=$(BUILD_TIME)'"
+LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=0.8.0' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=$(COMMIT_ID)' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=$(BUILD_TIME)'"
 
 .PHONY: build test lint fmt deps clean run web/docsite
 
