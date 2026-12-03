@@ -19,9 +19,9 @@ func (s *Server) registerDocs(mux *http.ServeMux) {
 	// the embedded fallback below.
 	if siteDir := findDocsSite(); siteDir != "" {
 		if docsDir := resolveDocsDir(siteDir); docsDir != "" {
-			mux.Handle("GET /docs/docs/", http.StripPrefix("/docs/docs/", http.FileServer(http.Dir(docsDir))))
+			mux.Handle("GET /docs/docs/", noCache(http.StripPrefix("/docs/docs/", http.FileServer(http.Dir(docsDir)))))
 		}
-		mux.Handle("GET /docs/", http.StripPrefix("/docs/", http.FileServer(http.Dir(siteDir))))
+		mux.Handle("GET /docs/", noCache(http.StripPrefix("/docs/", http.FileServer(http.Dir(siteDir)))))
 		return
 	}
 
@@ -32,7 +32,7 @@ func (s *Server) registerDocs(mux *http.ServeMux) {
 		})
 		return
 	}
-	mux.Handle("GET /docs/", http.StripPrefix("/docs/", http.FileServer(http.FS(sub))))
+	mux.Handle("GET /docs/", noCache(http.StripPrefix("/docs/", http.FileServer(http.FS(sub)))))
 }
 
 func findDocsSite() string {
