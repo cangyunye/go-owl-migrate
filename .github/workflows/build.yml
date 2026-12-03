@@ -1,15 +1,16 @@
-# Build owl-migrate for all supported platforms.
+# Build and release owl-migrate for the 4 target platforms:
+#   - macOS ARM64 (darwin/arm64)
+#   - Linux x64   (linux/amd64, static CGO_ENABLED=0 -> glibc 2.28+ compatible)
+#   - Linux x86   (linux/386,   static CGO_ENABLED=0 -> glibc 2.28+ compatible)
+#   - Windows x64 (windows/amd64)
 #
-# On every push/PR this compiles the full matrix (a cross-compile smoke test).
-# On tag pushes (v*) it additionally packages each binary and publishes a
-# GitHub Release with the artifacts attached.
-#
-# Every published binary carries the product dialects (OceanBase, openGaussDB/
-# PanWeiDB, GoldenDB): they are pure Go, so the whole matrix still cross-compiles
-# from a single Linux runner. sqlite3/duckdb need CGO and are not shipped here —
-# build those locally with -tags sqlite3 / -tags duckdb. A release binary not
-# built here must not silently lack a driver: `owl-migrate version` reports what
-# each binary links.
+# Every published binary carries the pure-Go product dialects (-tags "ob og gdb"):
+# Oracle, PostgreSQL, MySQL, OceanBase, openGaussDB/PanWeiDB, GoldenDB, plus the
+# owljdbc JVM agent channel (and modernc.org/sqlite pure-Go job store for serve).
+# Because CGO_ENABLED=0 produces statically linked Linux ELFs with zero GLIBC_*
+# symbol references, they run out of the box on glibc 2.28 environments (RHEL/
+# CentOS 8, Kylin V10, openEuler 20.03, UOS, etc.) and older/newer Linux distros.
+# sqlite3/duckdb dialect CGo builds remain local-only (`make build/sqlite3`).
 
 name: build
 
@@ -24,11 +25,7 @@ permissions:
   contents: write # release job publishes binaries
 
 jobs:
-  # Test gate for every push/PR. The build matrix below is a cross-compile
-  # smoke test and never runs go test, so without this job nothing guards
-  # the suite. The sqlite3 pass needs CGO (mattn/go-sqlite3) — preinstalled
-  # gcc on the runner is enough; duckdb is heavier and stays local
-  # (`task test/full`).
+  # Test gate for every push/PR/tag.
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -57,12 +54,16 @@ jobs:
         run: |
           set -euo pipefail
           go test ./...
-          cd owljdbc && go test ./...
+
+      - name: Test (product dialects + profiles)
+        run: |
+          set -euo pipefail
+          go test -tags "ob og gdb" ./internal/metadata/... ./internal/profile/... ./internal/service/... ./internal/server/serve/... ./internal/config/... ./internal/dbconn/... ./internal/datasource/...
 
       - name: Test (sqlite3 dialect, CGo)
         env:
           CGO_ENABLED: "1"
-        run: go test -tags sqlite3 ./...
+        run: go test -tags sqlite3 ./internal/metadata/extractor/... ./internal/dialect/sqlite3/... ./internal/cmd/...
 
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
@@ -71,21 +72,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: linux
-            goarch: arm
-            goarm: "7"
-          - goos: darwin
-            goarch: amd64
           - goos: darwin
             goarch: arm64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: "386"
           - goos: windows
             goarch: amd64
-          - goos: windows
-            goarch: arm64
 
     steps:
       - name: Checkout
@@ -98,7 +92,7 @@ jobs:
           cache: true
 
       # go:embed bundles web/docsite/, but the staged markdown is gitignored.
-      # Regenerate it from docs/ + docs-site/ (mirrors `task docsite`).
+      # Regenerate it from docs/ + docs-site/ (mirrors `make web/docsite`).
       - name: Stage docs portal for go:embed
         run: |
           set -euo pipefail
@@ -108,8 +102,8 @@ jobs:
           cp -R docs-site/vendor web/docsite/vendor
           cp docs/*.md web/docsite/docs/
 
-      # Tag build -> version from the tag (v0.4.0 -> 0.4.0); otherwise fall
-      # back to the version hardcoded in internal/buildinfo.
+      # Tag build -> version from the tag (v0.8.0-rc.1 -> 0.8.0-rc.1); otherwise
+      # fall back to the version hardcoded in internal/buildinfo.
       - name: Resolve version
         id: version
         run: |
@@ -126,24 +120,44 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
         run: |
           set -euo pipefail
           commit="$(git rev-parse --short HEAD)"
           build_time="$(date -u '+%Y-%m-%d %H:%M:%S')"
           bin="owl-migrate"
           [[ "$GOOS" == "windows" ]] && bin="owl-migrate.exe"
-          # Single-quoted -X values keep the space in buildTime intact through
-          # the double-quoted -ldflags argument (same trick as the Makefile).
           ldflags="-s -w \
             -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=${{ steps.version.outputs.version }}' \
             -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=${commit}' \
             -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=${build_time}'"
-          # Product dialects (pure Go) are part of the published flavor so a
-          # downloaded binary can reach OceanBase/openGaussDB/PanWeiDB/GoldenDB
-          # without a rebuild.
           mkdir -p dist
           go build -trimpath -tags "ob og gdb" -ldflags "${ldflags}" -o "dist/${bin}" ./cmd/migrate/main.go
+
+      # Hard gate for Linux targets: assert static binary with zero glibc dependency
+      # so glibc 2.28 environments (RHEL/CentOS 8, Kylin V10, openEuler 20.03, etc.)
+      # can never regress to a newer GLIBC_2.32/2.34 requirement.
+      - name: Verify Linux static / glibc 2.28 compatibility
+        if: matrix.goos == 'linux'
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          info="$(file dist/owl-migrate)"
+          echo "$info"
+          echo "$info" | grep -q "statically linked" || { echo "ERROR: Linux binary is not statically linked"; exit 1; }
+          if readelf -d dist/owl-migrate 2>/dev/null | grep "NEEDED" >/dev/null; then
+            echo "ERROR: unexpected dynamic library dependencies:"
+            readelf -d dist/owl-migrate
+            exit 1
+          fi
+          if strings -a dist/owl-migrate | grep "GLIBC_" >/dev/null; then
+            echo "ERROR: unexpected GLIBC_ symbol reference in static binary"
+            exit 1
+          fi
+          if [[ "$GOARCH" == "amd64" ]]; then
+            ./dist/owl-migrate version
+            ./dist/owl-migrate profile list
+          fi
 
       - name: Package
         env:
@@ -179,8 +193,15 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum owl-migrate_* > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

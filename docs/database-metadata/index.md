@@ -14,33 +14,33 @@
 | [复合方言](compound-dialects.md) | GoldenDB / OceanBase / PanWeiDB / OpenGaussDB 的映射关系 |
 | [运行时数据迁移](runtime-data-migration.md) | 导出/导入阶段使用的 SQL 模式 |
 
-## 查询架构
+## 查询架构（YAML 单一事实源引擎）
+
+自 v0.8 起，所有 SQL 字典类数据库的元数据查询与通用 IR（`SchemaModel`）字段映射统一由声明式 YAML Profile 驱动（`internal/metadata/extractor/profiles/*.yaml` 内嵌 + `~/.owl/migrate/profiles/*.yaml` 全局覆写/新增 + `metadata.profile` 配置项覆写）：
 
 ```
-用户指定 dbType + schema
+用户指定 dbType + schema (或显式 metadata.profile)
         │
         ▼
- normalizeDBType()
-   ├── oracle       → OracleMetadataQuerier  (all_* views)
-   ├── postgres     → PGMetadataQuerier      (information_schema + pg_catalog)
-   ├── mysql        → MySQLMetadataQuerier   (information_schema)
-   ├── duckdb (*)   → DuckDBMetadataQuerier  (information_schema + duckdb_indexes)
-   └── sqlite3 (*)  → SQLite3MetadataQuerier (sqlite_master + PRAGMA)
+ profile.Registry 解析（配置指定 > ~/.owl/migrate/profiles/ > 内置嵌入 YAML）
+   ├── YAMLMetadataQuerier（MySQL / Oracle / PostgreSQL / GoldenDB MySQL & Oracle /
+   │                        OceanBase MySQL & Oracle / Dameng / 自定义 JDBC 库）
+   │     • 真实执行 SQL == show-query / profile dump 输出（单一事实源）
+   │     • 支持 extends 继承、fallback_sql 自动降级、on_error (fail/warn_empty/skip)
+   │     • NULL 安全按列名扫描 → 映射至 SchemaModel 通用 IR 结构体
+   ├── DuckDBMetadataQuerier (*)  (PRAGMA / duckdb_indexes)
+   └── SQLite3MetadataQuerier (*) (sqlite_master + PRAGMA)
         │
         ▼
- Extract() → SchemaModel
-   ├── QueryTables       → []*TableDef
-   ├── QueryColumns      → []*ColumnDef
-   ├── QueryPrimaryKeys  → []*PrimaryKeyDef
-   ├── QueryIndexes      → []*IndexDef
-   ├── QueryForeignKeys  → []*ForeignKeyDef
-   ├── QueryViews        → []*ViewDef
-   ├── QuerySequences    → []*SequenceDef
-   ├── QueryTriggers     → []*TriggerDef
-   └── QuerySynonyms     → []*SynonymDef
+ ExtractWithOptions() → SchemaModel
+   ├── CoreDataObjects() (export data 仅提取 tables / columns / primary_keys)
+   └── 全量提取（tables / columns / primary_keys / indexes / foreign_keys /
+                 views / mviews / sequences / synonyms / triggers /
+                 functions / packages / package_bodies）
 ```
 
-> `(*)` DuckDB 和 SQLite3 需要构建标签支持（`//go:build duckdb` 和 `//go:build sqlite3`），不在默认构建中。
+> `(*)` DuckDB 和 SQLite3 需要构建标签支持（`//go:build duckdb` 和 `//go:build sqlite3`），不在默认/发布构建中。
+> 使用 `owl-migrate profile list` / `profile dump <type>` / `profile test <type>` 或 Web 控制台 `#/drivers` 可直接观测、修改并在线试跑任意库的元数据查询方案。
 
 ## 支持功能矩阵
 

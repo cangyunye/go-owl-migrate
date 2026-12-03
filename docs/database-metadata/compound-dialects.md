@@ -32,13 +32,14 @@ func normalizeDBType(t string) string {
 
 ## GoldenDB
 
-| 映射类型 | 提取器 | 说明 |
+| 映射类型 | 生效 YAML Profile | 说明 |
 |---|---|---|
-| `goldendb` | MySQL | 默认使用 MySQL 兼容模式 |
-| `goldendb-mysql` | MySQL | 显式指定 MySQL 模式 |
-| `goldendb-oracle` | Oracle | 显式指定 Oracle 兼容模式 |
+| `goldendb` | `goldendb-mysql` | 默认使用 MySQL 兼容模式（`COALESCE` + NULL 安全扫描，消除每表 N+1 `table_rows` 查询，`indexes` 带无 `expression` 列的自动 `fallback_sql`） |
+| `goldendb-mysql` | `goldendb-mysql` | 显式指定 MySQL 模式 |
+| `goldendb-oracle` | `goldendb-oracle` | 继承 `oracle-narrow`（去除 `all_tab_columns.collation`、`all_tab_identity_cols` 等高版本视图依赖，外围对象默认 `warn_empty` 降级） |
 
-- 元数据查询 SQL 与 MySQL 或 Oracle 的 `information_schema`/`all_*` 视图一致
+- 数据导出（`export data`）仅按需提取 `tables` / `columns` / `primary_keys` 三类核心对象，不因外围视图/包/触发器字典差异阻断导出
+- 可通过 `owl-migrate profile dump goldendb-mysql` / `goldendb-oracle` 观测全部实际 SQL 与 IR 字段映射，或保存至 `~/.owl/migrate/profiles/` 微调覆写
 - DDL 生成通过 `internal/dialect/goldendb/goldendb.go` 组合 MySQL + Oracle
 
 ## OceanBase

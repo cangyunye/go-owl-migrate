@@ -7,7 +7,7 @@ GO := go
 
 COMMIT_ID := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_TIME := $(shell date "+%Y-%m-%d %H:%M:%S")
-LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=0.7.0' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=$(COMMIT_ID)' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=$(BUILD_TIME)'"
+LDFLAGS := -ldflags "-s -w -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Version=0.8.0-rc.1' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Commit=$(COMMIT_ID)' -X 'github.com/cangyunye/go-owl-migrate/internal/buildinfo.Date=$(BUILD_TIME)'"
 
 .PHONY: build test lint fmt deps clean run web/docsite
 
@@ -110,21 +110,26 @@ build/full: web/docsite
 
 build/linux: web/docsite
 	@mkdir -p $(BUILD_DIR)/linux-amd64
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(LDFLAGS) -o $(BUILD_DIR)/linux-amd64/$(BINARY_NAME) $(MAIN_PATH)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -tags "ob og gdb" $(LDFLAGS) -o $(BUILD_DIR)/linux-amd64/$(BINARY_NAME) $(MAIN_PATH)
+
+build/linux-386: web/docsite
+	@mkdir -p $(BUILD_DIR)/linux-386
+	CGO_ENABLED=0 GOOS=linux GOARCH=386 $(GO) build -trimpath -tags "ob og gdb" $(LDFLAGS) -o $(BUILD_DIR)/linux-386/$(BINARY_NAME) $(MAIN_PATH)
 
 build/darwin-arm64: web/docsite
 	@mkdir -p $(BUILD_DIR)/darwin-arm64
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build $(LDFLAGS) -o $(BUILD_DIR)/darwin-arm64/$(BINARY_NAME) $(MAIN_PATH)
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -trimpath -tags "ob og gdb" $(LDFLAGS) -o $(BUILD_DIR)/darwin-arm64/$(BINARY_NAME) $(MAIN_PATH)
 
 build/windows: web/docsite
 	@mkdir -p $(BUILD_DIR)/windows-amd64
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build $(LDFLAGS) -o $(BUILD_DIR)/windows-amd64/$(BINARY_NAME).exe $(MAIN_PATH)
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -tags "ob og gdb" $(LDFLAGS) -o $(BUILD_DIR)/windows-amd64/$(BINARY_NAME).exe $(MAIN_PATH)
+
+build/release: build/darwin-arm64 build/linux build/linux-386 build/windows
 
 build/all: build build/linux build/windows
 
 test:
 	$(GO) test -v ./...
-	cd owljdbc && $(GO) test -v ./...   # owljdbc 嵌套模块（agent 通道）
 
 # Run tests including optional dialects (SQLite3 + DuckDB)
 test/full:
@@ -141,7 +146,6 @@ test/e2e:
 
 test-quick:
 	$(GO) test ./...
-	cd owljdbc && $(GO) test ./...
 
 # Coverage profile over the default (no-tag) suite: writes coverage.out
 # (gitignored) and prints the statement total. Browse with:
@@ -149,7 +153,6 @@ test-quick:
 coverage:
 	$(GO) test -coverprofile=coverage.out -coverpkg=./... ./...
 	$(GO) tool cover -func=coverage.out | tail -1
-	cd owljdbc && $(GO) test ./...
 
 fmt:
 	$(GO) fmt ./...

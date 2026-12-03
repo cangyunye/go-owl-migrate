@@ -1,6 +1,6 @@
 # CLI Commands
 
-Version: `0.7.0`
+Version: `0.8.0-rc.1`
 
 ## Global Flags
 
@@ -476,3 +476,45 @@ By default, a JSON report is written to `./output/migration_report.json`:
   ]
 }
 ```
+
+## owl-migrate profile
+
+Inspect, export, validate, and live-test YAML metadata query & canonical IR (`SchemaModel`) mapping profiles. Every SQL-catalog database (MySQL, Oracle, PostgreSQL, GoldenDB MySQL/Oracle, OceanBase, Dameng, and custom JDBC databases) executes directly from these profiles.
+
+```
+Usage:
+  owl-migrate profile list
+  owl-migrate profile dump <name> [-o <file>]
+  owl-migrate profile validate <file>
+  owl-migrate profile test <name> -c <config> [--object tables|columns|...] [--limit 10]
+  owl-migrate profile ir-fields
+```
+
+Examples:
+
+```bash
+# List all built-in and user profiles (~/.owl/migrate/profiles/)
+owl-migrate profile list
+
+# Export GoldenDB MySQL profile for inspection or override
+owl-migrate profile dump goldendb-mysql -o ~/.owl/migrate/profiles/goldendb-mysql.yaml
+
+# Validate custom YAML syntax, inheritance chain, and IR mapping field names
+owl-migrate profile validate ~/.owl/migrate/profiles/goldendb-mysql.yaml
+
+# Live-test a single metadata query against the source configured in migrate.yaml
+owl-migrate profile test goldendb-mysql -c ./migrate.yaml --object tables --limit 5
+
+# Show all canonical SchemaModel IR fields available for YAML mapping
+owl-migrate profile ir-fields
+```
+
+## owl-migrate show-query
+
+Print the resolved metadata extraction SQL (and optional fallback queries / IR mappings) from the active YAML profile for a database dialect.
+
+```bash
+owl-migrate show-query --dialect goldendb-mysql --object tables
+owl-migrate show-query --dialect goldendb-oracle --yaml
+```
+

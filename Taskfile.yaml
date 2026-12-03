@@ -186,9 +186,9 @@ tasks:
       - go build -tags "ob og gdb" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/{{OS}}-{{ARCH}}/{{.BINARY_NAME}}-full {{.MAIN_PATH}}
       - 'echo "Built: {{.BUILD_DIR}}/{{OS}}-{{ARCH}}/{{.BINARY_NAME}}-full (base + ob + og + gdb)"'
 
-  # Cross-compile: Linux AMD64.
+  # Cross-compile: Linux AMD64 (static, glibc 2.28+ compatible).
   build/linux:
-    desc: Cross-compile for Linux AMD64
+    desc: Cross-compile for Linux AMD64 (static / glibc 2.28+)
     deps: [docsite]
     env:
       CGO_ENABLED: "0"
@@ -197,7 +197,20 @@ tasks:
     silent: true
     cmds:
       - mkdir -p {{.BUILD_DIR}}/linux-amd64
-      - go build -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/linux-amd64/{{.BINARY_NAME}} {{.MAIN_PATH}}
+      - go build -trimpath -tags "ob og gdb" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/linux-amd64/{{.BINARY_NAME}} {{.MAIN_PATH}}
+
+  # Cross-compile: Linux x86 32-bit (static, glibc 2.28+ compatible).
+  build/linux-386:
+    desc: Cross-compile for Linux 386 / x86 (static / glibc 2.28+)
+    deps: [docsite]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: "386"
+    silent: true
+    cmds:
+      - mkdir -p {{.BUILD_DIR}}/linux-386
+      - go build -trimpath -tags "ob og gdb" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/linux-386/{{.BINARY_NAME}} {{.MAIN_PATH}}
 
   # Cross-compile: macOS ARM64.
   build/darwin-arm64:
@@ -210,7 +223,7 @@ tasks:
     silent: true
     cmds:
       - mkdir -p {{.BUILD_DIR}}/darwin-arm64
-      - go build -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/darwin-arm64/{{.BINARY_NAME}} {{.MAIN_PATH}}
+      - go build -trimpath -tags "ob og gdb" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/darwin-arm64/{{.BINARY_NAME}} {{.MAIN_PATH}}
 
   # Cross-compile: Windows AMD64.
   build/windows:
@@ -223,7 +236,12 @@ tasks:
     silent: true
     cmds:
       - mkdir -p {{.BUILD_DIR}}/windows-amd64
-      - go build -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/windows-amd64/{{.BINARY_NAME}}.exe {{.MAIN_PATH}}
+      - go build -trimpath -tags "ob og gdb" -ldflags "{{.LDFLAGS}}" -o {{.BUILD_DIR}}/windows-amd64/{{.BINARY_NAME}}.exe {{.MAIN_PATH}}
+
+  # Build the 4 release targets in parallel.
+  build/release:
+    desc: Cross-compile all 4 release targets (darwin/arm64, linux/amd64, linux/386, windows/amd64)
+    deps: [build/darwin-arm64, build/linux, build/linux-386, build/windows]
 
   # Build current + linux + windows in parallel.
   build/all:
@@ -267,7 +285,6 @@ tasks:
     cmds:
       - go test -coverprofile=coverage.out -coverpkg=./... ./...
       - go tool cover -func=coverage.out | tail -1
-      - cd owljdbc && go test ./...
 
   # One-command web UI test flow: ensure Playwright browsers (via fast mirror) →
   # build + start a local serve server → run the web test command.

@@ -45,6 +45,8 @@ general:
 
 metadata:
   type: database                            # "csv" | "xlsx" | "database"
+  profile: ""                               # optional YAML profile name or path overriding the default DB metadata profile
+  profiles_dir: ""                          # optional extra directory of *.yaml profiles (loaded over ~/.owl/migrate/profiles/)
   csv:
     path: ./metadata/                       # required when type=csv
     delimiter: ","                          # CSV field delimiter (default: ",")

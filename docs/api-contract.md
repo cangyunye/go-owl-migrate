@@ -106,7 +106,19 @@ new endpoints). Breaking changes ship as `/api/v2` in 2.0.
 | GET /api/v1/metadata/export/download | Downloads the newest recorded metadata export as a zip. |
 | POST /api/v1/export/offline | Converts local CSV (`data_dir`) or XLSX (`xlsx_path`) data into the target format. |
 | GET /api/v1/export/offline/download | Downloads the newest recorded offline export as a zip. |
-| GET /api/v1/show-query | Returns metadata extraction SQL for a dialect; `?dialect=` required, optional `?object_type=`. |
+| GET /api/v1/show-query | Returns resolved metadata extraction SQL, fallback SQL, binds, and IR mappings from the effective YAML profile; `?dialect=` required, optional `?object_type=`. |
+| GET /api/v1/agent/settings | Returns persistent global Agent environment settings (`jars_dir`, `agent_jar`, `java_home`, defaults under `~/.owl/migrate/agent.yaml`). |
+| PUT /api/v1/agent/settings | Saves global Agent settings and syncs `s.cfg.Agent`. |
+| POST /api/v1/agent/ensure-jar | Ensures `owl-agent.jar` is present (downloads from configured/default mirror if missing) and returns its resolved path. |
+| GET /api/v1/agent/jars | Lists `.jar` files in `jars_dir` with size, mtime, and matched database types (`matched_types`). |
+| POST /api/v1/agent/jars | Multipart upload of a JDBC driver `.jar` into `jars_dir` (validates `.jar` suffix, ZIP `PK` magic bytes, size limit, and path safety). |
+| DELETE /api/v1/agent/jars/{filename} | Removes a driver `.jar` from `jars_dir`. |
+| GET /api/v1/profiles | Lists all built-in, overridden, and custom YAML metadata profiles (with `source`: `builtin` / `override` / `custom`, `family`, `has_jdbc`, `supported_objects`). |
+| GET /api/v1/profiles/ir-schema | Returns the canonical 13-object `SchemaModel` IR field dictionary (used by YAML validation and the Web `#/drivers` cheat sheet). |
+| GET /api/v1/profiles/{name} | Returns the raw & resolved/merged YAML of a single profile. |
+| PUT /api/v1/profiles/{name} | Validates and persists a profile override or new custom DB profile under `~/.owl/migrate/profiles/{name}.yaml`, hot-reloading `extractor`, `owljdbc`, and `dsnfields`. |
+| DELETE /api/v1/profiles/{name} | Deletes a custom profile or resets a built-in profile override back to embedded defaults. |
+| POST /api/v1/profiles/{name}/dry-run | Live-tests a single metadata object query (optionally with unsaved `draft_yaml`) against a datasource or ad-hoc connection; returns `resolved_channel`, executed SQL, `used_fallback`, elapsed ms, raw columns/rows, and mapped canonical IR JSON. |
 
 ### Non-API routes (served for the Web UI, not part of the JSON contract)
 

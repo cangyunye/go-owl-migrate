@@ -26,12 +26,13 @@ Database migration tool for cross-database schema & data migration: Oracle, Post
 ## Features
 
 - **Offline-first**: Generate DDL, SELECT, and INSERT SQL from CSV metadata — no database connection required
-- **Live extraction**: Extract schema metadata directly from PostgreSQL, MySQL, Oracle, SQLite3, and DuckDB
+- **Live extraction & observable YAML metadata profiles**: Every database's metadata SQL and canonical IR (`SchemaModel`) field mapping lives in declarative YAML profiles (`internal/metadata/extractor/profiles/*.yaml`), inspectable/overridable via `owl-migrate profile dump/validate/test` or `~/.owl/migrate/profiles/<type>.yaml` — no hidden dictionary queries
 - **Cross-dialect DDL generation**: NUMBER↔DECIMAL↔INTEGER, VARCHAR2↔VARCHAR, BOOLEAN↔TINYINT(1), CLOB↔TEXT↔LONGTEXT, etc.
-- **Compound dialects**: GoldenDB (MySQL/Oracle mode), OceanBase (MySQL/Oracle mode), PanWeiDB, OpenGaussDB
+- **Compound & JDBC-agent dialects**: GoldenDB (MySQL/Oracle mode with narrow-dict & NULL-safe scans + selective core-object data export), OceanBase (MySQL/Oracle mode), PanWeiDB, OpenGaussDB, plus JDBC Agent (`owljdbc` JVM sidecar) for Dameng (`dm`), Kingbase, TimesTen, and custom YAML-defined databases
 - **OceanBase dual-driver**: Oracle tenants over go-ora/TNS or obconnector-go MySQL wire; compat mode auto-probed and enforced
 - **Embedded dialects**: SQLite3, DuckDB — in-process databases, no external server needed
-- **Data migration**: Export source data to CSV with cursor/offset pagination, import with batched transactions
+- **Data migration & export**: Export source data to CSV / INSERT SQL / XLSX / TSV with cursor or offset pagination, import with batched transactions
+- **Web console (`owl-migrate serve`)**: Built-in SPA with Drivers & Metadata Profiles Hub (`#/drivers` — Java/`owl-agent.jar` health check, JDBC `.jar` upload, YAML editor + IR field cheat sheet + live dry-run sandbox), Native vs Agent capability guidance, encrypted reusable DataSources, AI Chat Router (`#/ai`), and isolated per-job artifact downloads
 - **Filtered export & column mapping**: per-table WHERE fragments (`export.filters` + `--where`) with a pre-flight conditional-COUNT gate, column projection/rename (`export.columns`, config order = output order), per-column type overrides (`ddl.column_types`)
 - **PostgreSQL COPY fast path**: `import.batch.use_copy` enables `COPY` bulk loads (auto-fallback to batched INSERT)
 - **Automatic target table creation**: cross-dialect type conversion through the logical-type IR (`ddl.source_dialect` for CSV metadata)
@@ -76,16 +77,53 @@ owl-migrate migrate -c ./migrate.yaml --sql-out ./output/insert/
 ## Commands
 
 | Command | Description |
-|---------|-------------|
-| `init`       | Generate config file from CLI parameters |
-| `validate`   | Validate metadata (CSV or database) |
-| `export ddl`    | Generate DDL (TABLE/INDEX/VIEW/SEQUENCE/TRIGGER/FUNCTION/PACKAGE) for target dialect |
-| `export data`   | Export source database data to CSV/SQL/XLSX files |
-| `export insert` | Generate INSERT SQL from CSV data (offline mode) |
-| `gen-select`    | Generate paginated SELECT queries for data export |
-| `import`        | Import CSV data into target database |
-| `migrate`       | End-to-end: export → create tables → import → report |
-| `version`       | Show version, linked database drivers and compiled dialects |
+|---|---|
+| `init`            | Generate config file from CLI parameters |
+| `validate`        | Validate metadata (CSV or database) |
+| `export ddl`      | Generate DDL (TABLE/INDEX/VIEW/SEQUENCE/TRIGGER/FUNCTION/PACKAGE) for target dialect |
+| `export data`     | Export source database data to CSV / SQL / XLSX / TSV files (extracts core tables/columns/PKs only) |
+| `export insert`   | Generate INSERT SQL from CSV data (offline mode) |
+| `export-metadata` | Extract live database metadata to CSV / XLSX / SQL files |
+| `gen-select`      | Generate paginated SELECT queries for data export |
+| `import`          | Import CSV data into target database |
+| `migrate`         | End-to-end: export → create tables → import → report |
+| `serve`           | Start Web console (`#/drivers`, `#/datasources`, `#/config`, `#/ai`, `#/migrate`, `#/export`) |
+| `profile`         | Inspect, dump, validate, and live-test YAML metadata query & IR mapping profiles (`list/dump/validate/test/ir-fields`) |
+| `show-query`      | Print the exact metadata extraction SQL (or `--yaml`) resolved for a dialect |
+| `version`         | Show version, linked database drivers and compiled dialects |
+
+### Observable Metadata Profiles & Adding New Databases
+
+Every SQL-catalog database (MySQL, Oracle, PostgreSQL, GoldenDB MySQL/Oracle, OceanBase, Dameng, etc.) executes its metadata queries directly from embedded YAML profiles:
+
+```bash
+# List all built-in and custom metadata profiles
+owl-migrate profile list
+
+# Inspect or dump GoldenDB's exact SQL queries and IR field mappings
+owl-migrate profile dump goldendb-mysql -o ~/.owl/migrate/profiles/goldendb-mysql.yaml
+
+# Live-test a single metadata object query (tables/columns/views/synonyms/sequences)
+owl-migrate profile test goldendb-mysql -c ./migrate.yaml --object tables
+
+# List all canonical SchemaModel IR fields available for mapping
+owl-migrate profile ir-fields
+```
+
+In Web mode (`owl-migrate serve`), open **驱动与方案 (`#/drivers`)** to upload vendor JDBC `.jar` files, edit/override any database's YAML metadata queries, add a new JDBC database without recompiling, and live dry-run queries against saved datasources.
+
+## Prebuilt Releases
+
+GitHub Releases ship static `-tags "ob og gdb"` binaries (Oracle, PostgreSQL, MySQL, OceanBase, PanWeiDB/OpenGaussDB, GoldenDB + JDBC Agent channel) for the 4 supported target platforms:
+
+| Platform | Archive | Compatibility |
+|---|---|---|
+| macOS Apple Silicon (ARM64) | `owl-migrate_darwin_arm64.tar.gz` | macOS arm64 |
+| Linux x64 (`amd64`) | `owl-migrate_linux_amd64.tar.gz` | Statically linked (`CGO_ENABLED=0`), zero glibc dependency — compatible with glibc 2.28+ (CentOS/RHEL 8, Kylin V10, openEuler 20.03, UOS, etc.) |
+| Linux x86 (`386`) | `owl-migrate_linux_386.tar.gz` | Statically linked (`CGO_ENABLED=0`), zero glibc dependency — compatible with glibc 2.28+ 32-bit x86 |
+| Windows x64 (`amd64`) | `owl-migrate_windows_amd64.zip` | Windows 64-bit |
+
+Checksum verification (`SHA256SUMS.txt`) is attached to every release. SQLite3 and DuckDB (CGo) remain local builds only (`make build/sqlite3`, `make build/duckdb`).
 
 ## Supported Dialects
 
