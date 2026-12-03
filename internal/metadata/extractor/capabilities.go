@@ -7,13 +7,22 @@ import (
 )
 
 // Capabilities 返回某源方言 querier 原生支持的对象类型集合（ADR-004：能力∩选择）。
-// 按 base 归一（mysql/oracle/postgres）+ 变体差异：
-//   - oracle 家族：全部对象（同义词/包/包体仅 oracle）
-//   - postgres：无同义词/包/包体
-//   - mysql 家族：无序列/物化视图/同义词/包/包体（有函数/触发器）
-//   - OceanBase MySQL 租户（4.x）原生支持 SEQUENCE：已实测 CREATE SEQUENCE /
-//     NEXTVAL / oceanbase.__all_sequence_object 字典可用（HANDOFF §三.2 P6-2）。
+// 优先直接从生效的 YAML MetadataProfile 推导（单一事实源，自动覆盖内置方言与用户
+// 自定义 YAML profile）；SQLite3 / DuckDB 等非 YAML 嵌入式库保留固定能力集。
 func Capabilities(dbType string) md.ObjectSet {
+	if p, err := ResolveProfile(dbType); err == nil && p != nil {
+		out := md.ObjectSet{}
+		for obj, spec := range p.Queries {
+			if obj == "schemas" || spec == nil || spec.Disabled || strings.TrimSpace(spec.SQL) == "" {
+				continue
+			}
+			out[md.ObjectType(obj)] = true
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+
 	base := normalizeDBType(dbType)
 	out := md.ObjectSet{}
 	add := func(names ...string) {
@@ -24,7 +33,7 @@ func Capabilities(dbType string) md.ObjectSet {
 	common := []string{"tables", "columns", "primary_keys", "indexes", "foreign_keys", "triggers", "views", "functions"}
 	add(common...)
 	switch base {
-	case "oracle":
+	case "oracle", "dameng":
 		add("mviews", "sequences", "synonyms", "packages", "package_bodies")
 	case "postgres":
 		add("mviews", "sequences")

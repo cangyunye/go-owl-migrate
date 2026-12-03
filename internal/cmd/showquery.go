@@ -7,78 +7,69 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cangyunye/go-owl-migrate/internal/config"
 	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor"
+	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor/profile"
 )
 
 func showQueryCmd() *cobra.Command {
+	var asYAML bool
 	cmd := &cobra.Command{
 		Use:   "show-query <dialect> [object-type]",
-		Short: "Show metadata extraction SQL queries for a dialect",
-		Long: `Prints the SQL queries used to extract metadata from a database.
+		Short: "Show metadata extraction SQL queries (or full YAML profile) for a dialect",
+		Long: `Prints the exact metadata SQL queries (and optional YAML profile) executed for a database.
 
-Dialect is required. Supported dialects:
+Supports all built-in dialects (oracle, postgres, mysql, goldendb, goldendb-mysql,
+goldendb-oracle, oceanbase, oceanbase-mysql, oceanbase-oracle, panweidb, opengaussdb,
+dm, dameng, timesten) as well as any custom YAML profile under ~/.owl/migrate/profiles/.
 
-  Oracle-based:     oracle, goldendb-oracle, oceanbase-oracle
-  PostgreSQL-based: postgres, panweidb, panweidb-mysql, panweidb-oracle,
-                    opengaussdb, opengaussdb-mysql, opengaussdb-oracle
-  MySQL-based:      mysql, goldendb-mysql, oceanbase-mysql
-  Short aliases:    goldendb, oceanbase
-
-Object type is optional. If omitted, all queries for the dialect are shown.
-Valid object types: tables, columns, pk, indexes, fk, views, sequences, triggers, synonyms
+Valid object types: schemas, tables, columns, primary_keys (pk), indexes,
+foreign_keys (fk), views, mviews, sequences, synonyms, triggers, functions,
+packages, package_bodies.
 
 Examples:
-  owl-migrate show-query oracle
-  owl-migrate show-query oracle tables
-  owl-migrate show-query postgres columns`,
+  owl-migrate show-query goldendb-mysql
+  owl-migrate show-query goldendb-mysql tables
+  owl-migrate show-query goldendb-oracle --yaml`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dialect := strings.ToLower(args[0])
-
-			// Validate dialect
-			if !config.ValidDialects[dialect] {
-				// Check if it's a compound dialect
-				valid := false
-				for k := range config.ValidDialects {
-					if strings.EqualFold(k, dialect) {
-						valid = true
-						break
-					}
-				}
-				if !valid {
-					supportedDialects := []string{
-						"oracle", "postgres", "mysql",
-						"goldendb", "goldendb-mysql", "goldendb-oracle",
-						"oceanbase", "oceanbase-mysql", "oceanbase-oracle",
-						"panweidb", "panweidb-mysql", "panweidb-oracle",
-						"opengaussdb", "opengaussdb-mysql", "opengaussdb-oracle",
-					}
-					fmt.Fprintf(os.Stderr, "Error: unsupported dialect %q\nSupported dialects: %s\n",
-						dialect, strings.Join(supportedDialects, ", "))
-					return fmt.Errorf("unsupported dialect %q", dialect)
-				}
+			dialect := strings.ToLower(strings.TrimSpace(args[0]))
+			p, err := extractor.ResolveProfile(dialect)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: unsupported dialect %q\nKnown profiles: %s\n",
+					dialect, strings.Join(extractor.Profiles().ListNames(), ", "))
+				return fmt.Errorf("unsupported dialect %q", dialect)
 			}
 
-			objectTypes := []string{"tables", "columns", "pk", "indexes", "fk", "views", "sequences", "triggers", "synonyms"}
+			if asYAML {
+				yml, err := profile.RenderYAML(p)
+				if err != nil {
+					return err
+				}
+				fmt.Print(yml)
+				return nil
+			}
 
+			objectTypes := profile.ObjectOrder
 			if len(args) == 2 {
-				objectTypes = []string{strings.ToLower(args[1])}
+				objectTypes = []string{profile.CanonicalObjectName(args[1])}
 			}
 
 			for _, ot := range objectTypes {
-				sql := extractor.GetQuerySQL(dialect, ot)
-				if sql == "" {
+				spec, _ := extractor.GetQuerySpec(dialect, ot)
+				if spec == nil {
 					continue
 				}
-				fmt.Printf("--- %s: %s ---\n", dialect, ot)
-				fmt.Println(sql)
+				fmt.Printf("--- %s (profile=%s, source=%s): %s [on_error=%s] ---\n",
+					dialect, p.Name, p.Source, ot, spec.EffectiveOnError(ot))
+				fmt.Println(strings.TrimSpace(spec.SQL))
+				for i, fb := range spec.FallbackSQL {
+					fmt.Printf("\n# fallback #%d:\n%s\n", i+1, strings.TrimSpace(fb))
+				}
 				fmt.Println()
 			}
-
 			return nil
 		},
 	}
-
+	cmd.Flags().BoolVar(&asYAML, "yaml", false, "output the full resolved metadata profile as YAML (with IR field mappings)")
 	return cmd
 }

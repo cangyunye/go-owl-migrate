@@ -1,0 +1,109 @@
+version: 1
+name: goldendb-mysql
+display_name: "GoldenDB (MySQL 模式)"
+description: "GoldenDB MySQL 兼容模式：NULL 安全表扫描、无 expression 索引降级、外围字典容错（warn_empty）"
+extends: mysql
+family: mysql
+placeholder: "?"
+schema_case: preserve
+
+jdbc:
+  driver_class: com.mysql.cj.jdbc.Driver
+  jar_globs: ["goldendb-jdbc-*.jar", "mysql-connector-j-*.jar"]
+  url_template: "jdbc:mysql://{host}:{port}/{database}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8"
+  dsn_syntax: mysql-tcp
+
+queries:
+  tables:
+    sql: |
+      SELECT
+        table_name,
+        COALESCE(engine, '') AS engine,
+        COALESCE(table_comment, '') AS table_comment,
+        COALESCE(row_format, '') AS row_format,
+        COALESCE(table_collation, '') AS table_collation,
+        COALESCE(table_rows, 0) AS table_rows
+      FROM information_schema.tables
+      WHERE table_schema = ?
+        AND table_type = 'BASE TABLE'
+      ORDER BY table_name
+    fallback_sql:
+      - |
+        SELECT
+          table_name,
+          COALESCE(engine, '') AS engine,
+          COALESCE(table_comment, '') AS table_comment,
+          '' AS row_format,
+          '' AS table_collation,
+          0 AS table_rows
+        FROM information_schema.tables
+        WHERE table_schema = ?
+          AND table_type = 'BASE TABLE'
+        ORDER BY table_name
+      - |
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = ?
+        ORDER BY table_name
+    binds: ["schema"]
+    on_error: fail
+    enrich: mysql_partitions
+
+  columns:
+    sql: |
+      SELECT
+        table_name,
+        column_name,
+        ordinal_position,
+        data_type,
+        COALESCE(character_maximum_length, 0) AS char_length,
+        COALESCE(numeric_precision, 0) AS num_precision,
+        COALESCE(numeric_scale, 0) AS num_scale,
+        COALESCE(is_nullable, 'YES') AS is_nullable,
+        COALESCE(column_default, '') AS column_default,
+        COALESCE(column_comment, '') AS column_comment,
+        COALESCE(extra, '') AS extra,
+        COALESCE(character_set_name, '') AS charset,
+        COALESCE(collation_name, '') AS collation,
+        COALESCE(column_type, '') AS column_type_raw
+      FROM information_schema.columns
+      WHERE table_schema = ?
+      ORDER BY table_name, ordinal_position
+    fallback_sql:
+      - |
+        SELECT
+          table_name,
+          column_name,
+          ordinal_position,
+          data_type,
+          COALESCE(character_maximum_length, 0) AS char_length,
+          COALESCE(numeric_precision, 0) AS num_precision,
+          COALESCE(numeric_scale, 0) AS num_scale,
+          COALESCE(is_nullable, 'YES') AS is_nullable,
+          COALESCE(column_default, '') AS column_default,
+          COALESCE(column_comment, '') AS column_comment,
+          '' AS extra,
+          '' AS charset,
+          '' AS collation,
+          COALESCE(column_type, '') AS column_type_raw
+        FROM information_schema.columns
+        WHERE table_schema = ?
+        ORDER BY table_name, ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    enrich: mysql_column_extra
+
+  indexes:
+    on_error: warn_empty
+
+  foreign_keys:
+    on_error: warn_empty
+
+  views:
+    on_error: warn_empty
+
+  triggers:
+    on_error: warn_empty
+
+  functions:
+    on_error: warn_empty

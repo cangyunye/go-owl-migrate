@@ -11,16 +11,18 @@ import (
 
 	"github.com/cangyunye/go-owl-migrate/internal/dsnfields"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
+	"github.com/cangyunye/go-owl-migrate/internal/paths"
 )
 
 // MarshalYAML implements yaml.Marshaler to omit empty config sections.
 func (c *Config) MarshalYAML() (interface{}, error) {
-	type metaAlias struct {
-		Type  string      `yaml:"type"`
-		CSV   *CSVConfig  `yaml:"csv,omitempty"`
-		XLSX  *XLSXConfig `yaml:"xlsx,omitempty"`
-		Files []string    `yaml:"files,omitempty"`
-	}
+		type metaAlias struct {
+			Type    string      `yaml:"type"`
+			CSV     *CSVConfig  `yaml:"csv,omitempty"`
+			XLSX    *XLSXConfig `yaml:"xlsx,omitempty"`
+			Files   []string    `yaml:"files,omitempty"`
+			Profile string      `yaml:"profile,omitempty"`
+		}
 	m := struct {
 		General    GeneralConfig    `yaml:"general"`
 		Metadata   metaAlias        `yaml:"metadata"`
@@ -37,9 +39,10 @@ func (c *Config) MarshalYAML() (interface{}, error) {
 		AI         *AIConfig        `yaml:"ai,omitempty"`
 	}{
 		General: c.General,
-		Metadata: metaAlias{
-			Type: c.Metadata.Type,
-		},
+			Metadata: metaAlias{
+				Type:    c.Metadata.Type,
+				Profile: c.Metadata.Profile,
+			},
 	}
 	if c.Metadata.CSV.Path != "" || c.Metadata.CSV.HasHeader {
 		v := c.Metadata.CSV
@@ -242,10 +245,11 @@ type GeneralConfig struct {
 
 // MetadataConfig holds metadata source configuration.
 type MetadataConfig struct {
-	Type  string     `yaml:"type"` // csv/xlsx/database
-	CSV   CSVConfig  `yaml:"csv"`
-	XLSX  XLSXConfig `yaml:"xlsx"`
-	Files []string   `yaml:"files,omitempty"`
+	Type    string     `yaml:"type"` // csv/xlsx/database
+	CSV     CSVConfig  `yaml:"csv"`
+	XLSX    XLSXConfig `yaml:"xlsx"`
+	Files   []string   `yaml:"files,omitempty"`
+	Profile string     `yaml:"profile,omitempty"` // optional path to a custom YAML metadata query profile
 }
 
 // XLSXConfig holds xlsx loading settings.
@@ -798,9 +802,21 @@ func (c *Config) ApplyDefaults() {
 	if c.AI != (AIConfig{}) {
 		c.AI.ApplyDefaults()
 	}
-	// Global agent defaults flow into per-connection settings so dbconn.Open
-	// (which only sees a DBConfig) resolves jars/JVM without root context.
-	for _, db := range []*DBConfig{&c.Source, &c.Target} {
+		// Inherit persistent global agent settings (~/.owl/migrate/agent.yaml) when
+		// the current config leaves agent fields blank, then flow into per-endpoint
+		// DBConfig so dbconn.Open resolves jars/JVM consistently across configs.
+		if g := loadGlobalAgentConfig(); g != (AgentConfig{}) {
+			if c.Agent.JarsDir == "" {
+				c.Agent.JarsDir = g.JarsDir
+			}
+			if c.Agent.AgentJar == "" {
+				c.Agent.AgentJar = g.AgentJar
+			}
+			if c.Agent.JavaHome == "" {
+				c.Agent.JavaHome = g.JavaHome
+			}
+		}
+		for _, db := range []*DBConfig{&c.Source, &c.Target} {
 		if db.Agent.JarsDir == "" {
 			db.Agent.JarsDir = c.Agent.JarsDir
 		}
@@ -823,13 +839,18 @@ func (c *Config) ApplyDefaults() {
 	if c.DDL.TableFilter.Include == nil {
 		c.DDL.TableFilter.Include = []string{"*"}
 	}
-	if c.DDL.TargetDialect == "" && c.Target.Type != "" {
-		t := strings.ToLower(strings.TrimSpace(c.Target.Type))
-		if alias, ok := dialectAliases[t]; ok {
-			t = alias
+		if c.DDL.TargetDialect == "" && c.Target.Type != "" {
+			t := strings.ToLower(strings.TrimSpace(c.Target.Type))
+			if alias, ok := dialectAliases[t]; ok {
+				t = alias
+			}
+			if !ValidDialects[t] {
+				if fam := owljdbc.ProfileFamily(t); fam != "" {
+					t = fam
+				}
+			}
+			c.DDL.TargetDialect = t
 		}
-		c.DDL.TargetDialect = t
-	}
 	if c.Export.Batch.PageSize == 0 {
 		c.Export.Batch.PageSize = 5000
 	}
@@ -996,3 +1017,18 @@ func MatchTable(f TableFilterConfig, schema, table string) bool {
 	}
 	return f.Selector().Matches(schema, table)
 }
+
+// loadGlobalAgentConfig reads ~/.owl/migrate/agent.yaml if present. Errors or
+// missing files silently return a zero AgentConfig.
+func loadGlobalAgentConfig() AgentConfig {
+	data, err := os.ReadFile(paths.AgentSettingsFile())
+	if err != nil {
+		return AgentConfig{}
+	}
+	var a AgentConfig
+	if err := yaml.Unmarshal(data, &a); err != nil {
+		return AgentConfig{}
+	}
+	return a
+}
+

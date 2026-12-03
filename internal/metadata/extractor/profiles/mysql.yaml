@@ -1,0 +1,245 @@
+version: 1
+name: mysql
+display_name: "MySQL (标准)"
+description: "MySQL 5.7 / 8.0+ 标准 information_schema 元数据查询方案（含 MySQL 5.7 无 expression 索引降级）"
+family: mysql
+placeholder: "?"
+schema_case: preserve
+
+queries:
+  schemas:
+    sql: |
+      SELECT schema_name
+      FROM information_schema.schemata
+      WHERE schema_name NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+      ORDER BY schema_name
+    binds: []
+    mapping:
+      name: schema_name
+
+  tables:
+    sql: |
+      SELECT
+        table_name,
+        COALESCE(engine, '') AS engine,
+        COALESCE(table_comment, '') AS table_comment,
+        COALESCE(row_format, '') AS row_format,
+        COALESCE(table_collation, '') AS table_collation,
+        COALESCE(table_rows, 0) AS table_rows
+      FROM information_schema.tables
+      WHERE table_schema = ?
+        AND table_type = 'BASE TABLE'
+      ORDER BY table_name
+    binds: ["schema"]
+    on_error: fail
+    enrich: mysql_partitions
+    mapping:
+      table_name: table_name
+      engine: engine
+      table_comment: table_comment
+      row_format: row_format
+      collation: table_collation
+      row_count: table_rows
+      table_type: { default: "TABLE" }
+      partitioned: { default: "NO" }
+      temporary: { default: "NO" }
+
+  columns:
+    sql: |
+      SELECT
+        table_name,
+        column_name,
+        ordinal_position,
+        data_type,
+        COALESCE(character_maximum_length, 0) AS char_length,
+        COALESCE(numeric_precision, 0) AS num_precision,
+        COALESCE(numeric_scale, 0) AS num_scale,
+        COALESCE(is_nullable, 'YES') AS is_nullable,
+        COALESCE(column_default, '') AS column_default,
+        COALESCE(column_comment, '') AS column_comment,
+        COALESCE(extra, '') AS extra,
+        COALESCE(character_set_name, '') AS charset,
+        COALESCE(collation_name, '') AS collation,
+        COALESCE(column_type, '') AS column_type_raw
+      FROM information_schema.columns
+      WHERE table_schema = ?
+      ORDER BY table_name, ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    enrich: mysql_column_extra
+    mapping:
+      table_name: table_name
+      column_name: column_name
+      ordinal_position: ordinal_position
+      data_type: data_type
+      data_length: char_length
+      data_precision: num_precision
+      data_scale: num_scale
+      nullable: { col: is_nullable, default: "YES" }
+      default_value: column_default
+      column_comment: column_comment
+      character_set: charset
+      collation: collation
+      extra: extra
+      column_type_raw: column_type_raw
+
+  primary_keys:
+    sql: |
+      SELECT
+        tc.table_name,
+        tc.constraint_name,
+        kcu.column_name,
+        kcu.ordinal_position
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_schema = kcu.constraint_schema
+        AND tc.constraint_name = kcu.constraint_name
+        AND tc.table_name = kcu.table_name
+      WHERE tc.constraint_type = 'PRIMARY KEY'
+        AND tc.table_schema = ?
+      ORDER BY tc.table_name, kcu.ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      table_name: table_name
+      constraint_name: constraint_name
+      column_name: column_name
+      ordinal_position: ordinal_position
+
+  indexes:
+    sql: |
+      SELECT
+        table_name,
+        index_name,
+        CASE WHEN non_unique = 0 THEN 'UNIQUE' ELSE 'NONUNIQUE' END AS uniqueness,
+        COALESCE(column_name, '') AS column_name,
+        seq_in_index,
+        COALESCE(index_type, 'BTREE') AS index_type,
+        COALESCE(expression, '') AS expression
+      FROM information_schema.statistics
+      WHERE table_schema = ?
+      ORDER BY table_name, index_name, seq_in_index
+    fallback_sql:
+      - |
+        SELECT
+          table_name,
+          index_name,
+          CASE WHEN non_unique = 0 THEN 'UNIQUE' ELSE 'NONUNIQUE' END AS uniqueness,
+          COALESCE(column_name, '') AS column_name,
+          seq_in_index,
+          COALESCE(index_type, 'BTREE') AS index_type,
+          '' AS expression
+        FROM information_schema.statistics
+        WHERE table_schema = ?
+        ORDER BY table_name, index_name, seq_in_index
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      table_name: table_name
+      index_name: index_name
+      uniqueness: uniqueness
+      column_name: column_name
+      ordinal_position: seq_in_index
+      index_type: index_type
+      expression: expression
+
+  foreign_keys:
+    sql: |
+      SELECT
+        kcu.table_name,
+        kcu.constraint_name,
+        kcu.column_name,
+        COALESCE(kcu.referenced_table_schema, '') AS referenced_table_schema,
+        COALESCE(kcu.referenced_table_name, '') AS referenced_table_name,
+        COALESCE(kcu.referenced_column_name, '') AS referenced_column_name,
+        COALESCE(rc.delete_rule, '') AS delete_rule,
+        COALESCE(rc.update_rule, '') AS update_rule
+      FROM information_schema.key_column_usage kcu
+      LEFT JOIN information_schema.referential_constraints rc
+        ON kcu.constraint_schema = rc.constraint_schema
+        AND kcu.constraint_name = rc.constraint_name
+      WHERE kcu.table_schema = ?
+        AND kcu.referenced_table_name IS NOT NULL
+      ORDER BY kcu.table_name, kcu.constraint_name, kcu.ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      table_name: table_name
+      constraint_name: constraint_name
+      column_name: column_name
+      ref_schema: referenced_table_schema
+      ref_table: referenced_table_name
+      ref_column: referenced_column_name
+      delete_rule: delete_rule
+      update_rule: update_rule
+
+  views:
+    sql: |
+      SELECT
+        v.table_name,
+        COALESCE(v.view_definition, '') AS view_definition,
+        COALESCE(t.table_comment, '') AS view_comment,
+        CASE WHEN v.is_updatable = 'YES' THEN 'YES' ELSE 'NO' END AS is_updatable,
+        CASE WHEN v.check_option = 'NONE' THEN '' ELSE COALESCE(v.check_option, '') END AS check_option
+      FROM information_schema.views v
+      LEFT JOIN information_schema.tables t
+        ON v.table_schema = t.table_schema AND v.table_name = t.table_name
+      WHERE v.table_schema = ?
+      ORDER BY v.table_name
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      view_name: table_name
+      view_definition: view_definition
+      view_comment: view_comment
+      is_updatable: is_updatable
+      check_option: check_option
+
+  triggers:
+    sql: |
+      SELECT
+        trigger_name,
+        event_object_table AS table_name,
+        action_timing AS trigger_type,
+        event_manipulation AS trigger_event,
+        COALESCE(action_statement, '') AS trigger_body,
+        COALESCE(action_condition, '') AS when_clause,
+        '' AS description,
+        'SQL' AS language
+      FROM information_schema.triggers
+      WHERE trigger_schema = ?
+      ORDER BY trigger_name
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      trigger_name: trigger_name
+      table_name: table_name
+      trigger_type: trigger_type
+      trigger_event: trigger_event
+      trigger_body: trigger_body
+      status: { default: "ENABLED" }
+      for_each: { default: "ROW" }
+      when_clause: when_clause
+      description: description
+      language: { col: language, default: "SQL" }
+
+  functions:
+    sql: |
+      SELECT
+        routine_name,
+        routine_type,
+        COALESCE(dtd_identifier, '') AS return_type,
+        COALESCE(routine_definition, '') AS function_body,
+        COALESCE(external_language, 'SQL') AS language
+      FROM information_schema.routines
+      WHERE routine_schema = ?
+      ORDER BY routine_name
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      function_name: routine_name
+      function_type: { col: routine_type, transform: upper }
+      return_type: return_type
+      function_body: function_body
+      language: { col: language, default: "SQL" }
+      status: { default: "ENABLED" }

@@ -8,9 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cangyunye/go-owl-migrate/internal/buildinfo"
-	"github.com/cangyunye/go-owl-migrate/internal/config"
-	"github.com/cangyunye/go-owl-migrate/internal/paths"
+		"github.com/cangyunye/go-owl-migrate/internal/buildinfo"
+		"github.com/cangyunye/go-owl-migrate/internal/config"
+		"github.com/cangyunye/go-owl-migrate/internal/paths"
+		profilestore "github.com/cangyunye/go-owl-migrate/internal/profile"
 )
 
 var (
@@ -38,14 +39,17 @@ Config resolution order: -c flag > ./migrate.yaml > $OWL_MIGRATE_CONFIG > ~/.owl
 A commented example covering all sections: configs/migrate.example.yaml`,
 	Version:       buildinfo.String(),
 	SilenceErrors: true, // Execute() prints the error exactly once
-	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		cfgFile = paths.ResolveConfigPath(cfgFile)
-		// Flag-parse errors have already happened by now, so usage is only
-		// useful for them; runtime errors below get a clean message instead
-		// of a flag dump.
-		cmd.SilenceUsage = true
-		return nil
-	},
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			cfgFile = paths.ResolveConfigPath(cfgFile)
+			// Sync global ~/.owl/migrate/profiles/*.yaml into extractor/owljdbc/dsnfields
+			// before any command or worker subprocess loads config or opens DBs.
+			_ = profilestore.SyncGlobal()
+			// Flag-parse errors have already happened by now, so usage is only
+			// useful for them; runtime errors below get a clean message instead
+			// of a flag dump.
+			cmd.SilenceUsage = true
+			return nil
+		},
 }
 
 // Execute runs the root command.
@@ -101,8 +105,9 @@ func init() {
 	rootCmd.AddCommand(importCmd())
 	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(genInsertCmd())
-	rootCmd.AddCommand(showQueryCmd())
-	rootCmd.AddCommand(exportMetadataCmd())
+		rootCmd.AddCommand(showQueryCmd())
+		rootCmd.AddCommand(profileCmd())
+		rootCmd.AddCommand(exportMetadataCmd())
 	rootCmd.AddCommand(serveCmd())
 	rootCmd.AddCommand(onlineCmd())
 	rootCmd.AddCommand(preflightCmd())

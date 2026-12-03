@@ -1,0 +1,26 @@
+version: 1
+name: dameng
+display_name: "达梦 (DM8) / TimesTen"
+description: "Oracle 风格窄字典数据模型，外围对象（视图/序列/触发器/同义词/函数/物化视图/包）遇字典差异自动降级为空"
+extends: oracle-narrow
+family: oracle
+placeholder: ":N"
+schema_case: preserve
+
+queries:
+  views:
+    on_error: warn_empty
+  mviews:
+    on_error: warn_empty
+  sequences:
+    on_error: warn_empty
+  synonyms:
+    on_error: warn_empty
+  triggers:
+    on_error: warn_empty
+  functions:
+    on_error: warn_empty
+  packages:
+    on_error: warn_empty
+  package_bodies:
+    on_error: warn_empty

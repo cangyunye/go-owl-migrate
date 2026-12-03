@@ -11,11 +11,16 @@ import (
 // which build tag provides it when not), and whether the owljdbc agent
 // channel covers the type with driver jars resolvable on disk.
 type TypeCapability struct {
-	Type      string `json:"type"`
-	Native    bool   `json:"native"`               // native database/sql driver linked into this binary
-	NativeTag string `json:"native_tag,omitempty"` // build tag that would link it (when known but unlinked)
-	Agent     bool   `json:"agent"`                // owljdbc catalog covers the type
-	JarPath   string `json:"jar_path,omitempty"`   // first matching driver jar ("" = none found)
+	Type               string   `json:"type"`
+	Family             string   `json:"family,omitempty"`
+	Native             bool     `json:"native"`                         // native database/sql driver linked into this binary
+	NativeTag          string   `json:"native_tag,omitempty"`           // build tag that would link it (when known but unlinked)
+	Agent              bool     `json:"agent"`                          // owljdbc catalog covers the type
+	DriverClass        string   `json:"driver_class,omitempty"`         // JDBC driver class when Agent=true
+	JarGlobs           []string `json:"jar_globs,omitempty"`            // expected JDBC driver jar globs
+	URLFromDSN         bool     `json:"url_from_dsn,omitempty"`         // true when raw JDBC URL is passed verbatim
+	JarPath            string   `json:"jar_path,omitempty"`             // first matching driver jar ("" = none found)
+	RecommendedChannel string   `json:"recommended_channel,omitempty"`  // native | agent
 }
 
 // TypeCapabilities reports capabilities for every known database type,
@@ -42,18 +47,35 @@ func TypeCapabilities(jarsDir string) []TypeCapability {
 
 	out := make([]TypeCapability, 0, len(types))
 	for _, t := range types {
-		cap := TypeCapability{Type: t}
+		cap := TypeCapability{
+			Type:   t,
+			Family: Family(t),
+		}
 		if drv, ok := nativeDriverName(t); ok {
 			cap.Native = DriverLinked(drv)
 			if !cap.Native {
 				cap.NativeTag = driverBuildTag[drv]
 			}
 		}
-		if pt := agentProfileType(t); owljdbc.HasProfile(pt) {
+		pt := agentProfileType(t)
+		if prof, ok := owljdbc.ProfileFor(pt); ok {
 			cap.Agent = true
+			cap.DriverClass = prof.DriverClass
+			if len(prof.JarGlobs) > 0 {
+				cap.JarGlobs = append([]string(nil), prof.JarGlobs...)
+			}
+			cap.URLFromDSN = prof.URLFromDSN
+			if prof.Family != "" && cap.Family == "" {
+				cap.Family = prof.Family
+			}
 			if jar, found := owljdbc.FindProfileJars(pt, dirs); found {
 				cap.JarPath = jar
 			}
+		}
+		if cap.Native {
+			cap.RecommendedChannel = ChannelNative
+		} else if cap.Agent {
+			cap.RecommendedChannel = ChannelAgent
 		}
 		out = append(out, cap)
 	}

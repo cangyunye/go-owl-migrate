@@ -224,6 +224,14 @@ func (w *sqlWriter) Close() error {
 
 func (w *sqlWriter) OutputFile() string { return w.path }
 
+func isMySQLWriterDialect(d string) bool {
+	switch strings.ToLower(strings.TrimSpace(d)) {
+	case "mysql", "mariadb", "goldendb", "goldendb-mysql", "oceanbase", "oceanbase-mysql":
+		return true
+	}
+	return false
+}
+
 func (w *sqlWriter) flushBatch() error {
 	if len(w.rows) == 0 {
 		return nil
@@ -234,7 +242,7 @@ func (w *sqlWriter) flushBatch() error {
 	}
 
 	// Always write BEGIN for non-MySQL batches
-	if w.dialect != "mysql" {
+	if !isMySQLWriterDialect(w.dialect) {
 		write("BEGIN;")
 		write("")
 	}
@@ -254,7 +262,7 @@ func (w *sqlWriter) flushBatch() error {
 	write("")
 
 	// COMMIT after batch for non-MySQL
-	if w.dialect != "mysql" {
+	if !isMySQLWriterDialect(w.dialect) {
 		write("COMMIT;")
 		write("")
 	}

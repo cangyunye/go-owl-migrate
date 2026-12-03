@@ -1,0 +1,8 @@
+version: 1
+name: oceanbase-oracle-wire
+display_name: "OceanBase (Oracle MySQL线协议)"
+description: "OceanBase Oracle 租户 MySQL 线协议直连（obconnector-go）：继承 oceanbase-oracle 并将绑定占位符转为 ?"
+extends: oceanbase-oracle
+family: oracle
+placeholder: "?"
+schema_case: preserve

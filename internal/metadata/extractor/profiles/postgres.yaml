@@ -1,0 +1,344 @@
+version: 1
+name: postgres
+display_name: "PostgreSQL / openGauss / PanWeiDB"
+description: "PostgreSQL 标准 information_schema + pg_catalog 查询方案（含 openGauss/PanWeiDB 无 pg_matviews / pg_sequences / prokind 自动降级）"
+family: postgres
+placeholder: "$N"
+schema_case: preserve
+
+queries:
+  schemas:
+    sql: |
+      SELECT schema_name
+      FROM information_schema.schemata
+      WHERE schema_name !~ '^pg_'
+        AND schema_name <> 'information_schema'
+      ORDER BY schema_name
+    binds: []
+    mapping:
+      name: schema_name
+
+  tables:
+    sql: |
+      SELECT
+        t.table_name,
+        t.table_type,
+        COALESCE(obj_description(c.oid, 'pg_class'), '') AS table_comment,
+        CASE WHEN c.relkind = 'p' THEN 'YES' ELSE 'NO' END AS partitioned
+      FROM information_schema.tables t
+      LEFT JOIN pg_class c
+        ON c.oid = (quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass
+      WHERE t.table_schema = $1
+        AND t.table_type = 'BASE TABLE'
+      ORDER BY t.table_name
+    binds: ["schema"]
+    on_error: fail
+    enrich: pg_tables_enrich
+    mapping:
+      table_name: table_name
+      table_comment: table_comment
+      partitioned: { col: partitioned, default: "NO" }
+      table_type: { default: "TABLE" }
+
+  columns:
+    sql: |
+      SELECT
+        c.table_name,
+        c.column_name,
+        c.ordinal_position,
+        c.data_type,
+        COALESCE(c.character_maximum_length, 0) AS char_length,
+        COALESCE(c.numeric_precision, 0) AS num_precision,
+        COALESCE(c.numeric_scale, 0) AS num_scale,
+        c.is_nullable,
+        COALESCE(c.column_default, '') AS column_default,
+        COALESCE(pgd.description, '') AS column_comment,
+        COALESCE(c.identity_generation, '') AS identity_generation,
+        COALESCE(c.character_set_name, '') AS character_set_name,
+        COALESCE(c.collation_name, '') AS collation_name
+      FROM information_schema.columns c
+      LEFT JOIN pg_catalog.pg_description pgd
+        ON pgd.objsubid = c.ordinal_position
+        AND pgd.objoid = (quote_ident(c.table_schema) || '.' || quote_ident(c.table_name))::regclass::oid
+      WHERE c.table_schema = $1
+      ORDER BY c.table_name, c.ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    enrich: pg_identity_sequences
+    mapping:
+      table_name: table_name
+      column_name: column_name
+      ordinal_position: ordinal_position
+      data_type: data_type
+      data_length: char_length
+      data_precision: num_precision
+      data_scale: num_scale
+      nullable: { col: is_nullable, default: "YES" }
+      default_value: column_default
+      column_comment: column_comment
+      is_identity: { col: identity_generation, transform: non_empty_yes, default: "NO" }
+      identity_generation: identity_generation
+      character_set: character_set_name
+      collation: collation_name
+
+  primary_keys:
+    sql: |
+      SELECT
+        tc.table_name,
+        tc.constraint_name,
+        kcu.column_name,
+        kcu.ordinal_position
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_catalog = kcu.constraint_catalog
+        AND tc.constraint_schema = kcu.constraint_schema
+        AND tc.constraint_name = kcu.constraint_name
+        AND tc.table_name = kcu.table_name
+      WHERE tc.constraint_type = 'PRIMARY KEY'
+        AND tc.table_schema = $1
+      ORDER BY tc.table_name, kcu.ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      table_name: table_name
+      constraint_name: constraint_name
+      column_name: column_name
+      ordinal_position: ordinal_position
+
+  indexes:
+    sql: |
+      SELECT
+        n.nspname AS schema_name,
+        t.relname AS table_name,
+        i.relname AS index_name,
+        am.amname AS index_type,
+        CASE WHEN ix.indisunique THEN 'UNIQUE' ELSE 'NONUNIQUE' END AS uniqueness,
+        COALESCE(a.attname, '') AS column_name,
+        COALESCE(a.attnum, 0) AS ordinal_position,
+        COALESCE(pg_get_expr(ix.indexprs, ix.indrelid), '') AS expression
+      FROM pg_class t
+      JOIN pg_index ix ON t.oid = ix.indrelid
+      JOIN pg_class i ON ix.indexrelid = i.oid
+      JOIN pg_am am ON i.relam = am.oid
+      JOIN pg_namespace n ON t.relnamespace = n.oid
+      LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
+      WHERE n.nspname = $1
+        AND t.relkind = 'r'
+        AND NOT ix.indisprimary
+      ORDER BY t.relname, i.relname, a.attnum
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      table_name: table_name
+      index_name: index_name
+      index_type: index_type
+      uniqueness: uniqueness
+      column_name: column_name
+      ordinal_position: ordinal_position
+      expression: expression
+
+  foreign_keys:
+    sql: |
+      SELECT
+        tc.table_name,
+        tc.constraint_name,
+        kcu.column_name,
+        ccu.table_schema AS ref_schema,
+        ccu.table_name AS ref_table,
+        ccu.column_name AS ref_column,
+        COALESCE(rc.delete_rule, '') AS delete_rule,
+        COALESCE(rc.update_rule, '') AS update_rule,
+        COALESCE(tc.is_deferrable, 'NOT DEFERRABLE') AS deferrable
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_catalog = kcu.constraint_catalog
+        AND tc.constraint_schema = kcu.constraint_schema
+        AND tc.constraint_name = kcu.constraint_name
+        AND tc.table_name = kcu.table_name
+      JOIN information_schema.constraint_column_usage ccu
+        ON tc.constraint_catalog = ccu.constraint_catalog
+        AND tc.constraint_schema = ccu.constraint_schema
+        AND tc.constraint_name = ccu.constraint_name
+      LEFT JOIN information_schema.referential_constraints rc
+        ON tc.constraint_catalog = rc.constraint_catalog
+        AND tc.constraint_schema = rc.constraint_schema
+        AND tc.constraint_name = rc.constraint_name
+      WHERE tc.constraint_type = 'FOREIGN KEY'
+        AND tc.table_schema = $1
+      ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      table_name: table_name
+      constraint_name: constraint_name
+      column_name: column_name
+      ref_schema: ref_schema
+      ref_table: ref_table
+      ref_column: ref_column
+      delete_rule: delete_rule
+      update_rule: update_rule
+      deferrable: deferrable
+
+  views:
+    sql: |
+      SELECT
+        table_name,
+        COALESCE(view_definition, '') AS view_definition,
+        '' AS view_comment,
+        CASE WHEN is_updatable = 'YES' THEN 'YES' ELSE 'NO' END AS is_updatable,
+        CASE WHEN is_insertable_into = 'YES' THEN 'YES' ELSE 'NO' END AS check_option
+      FROM information_schema.views
+      WHERE table_schema = $1
+      ORDER BY table_name
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      view_name: table_name
+      view_definition: view_definition
+      view_comment: view_comment
+      is_updatable: is_updatable
+      check_option: check_option
+
+  mviews:
+    sql: |
+      SELECT matviewname, definition
+      FROM pg_matviews
+      WHERE schemaname = $1
+      ORDER BY matviewname
+    fallback_sql:
+      - |
+        SELECT c.relname AS matviewname, pg_get_viewdef(c.oid, true) AS definition
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1
+          AND c.relkind = 'm'
+        ORDER BY c.relname
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      mview_name: matviewname
+      mview_query: { col: definition, transform: trim }
+
+  sequences:
+    sql: |
+      SELECT
+        sequencename,
+        start_value,
+        increment_by,
+        min_value,
+        max_value,
+        CASE WHEN cycle THEN 'YES' ELSE 'NO' END AS cycle,
+        COALESCE(cache_size, 1) AS cache_size,
+        COALESCE(last_value, start_value) AS last_value,
+        data_type::text AS data_type
+      FROM pg_sequences
+      WHERE schemaname = $1
+      ORDER BY sequencename
+    fallback_sql:
+      - |
+        SELECT
+          sequence_name AS sequencename,
+          start_value,
+          increment AS increment_by,
+          minimum_value AS min_value,
+          maximum_value AS max_value,
+          CASE WHEN UPPER(cycle_option) = 'YES' THEN 'YES' ELSE 'NO' END AS cycle,
+          1 AS cache_size,
+          start_value AS last_value,
+          data_type
+        FROM information_schema.sequences
+        WHERE sequence_schema = $1
+        ORDER BY sequence_name
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      sequence_name: sequencename
+      start_value: { col: start_value, transform: seq_int }
+      increment_by: { col: increment_by, transform: seq_int }
+      min_value: { col: min_value, transform: seq_int }
+      max_value: { col: max_value, transform: seq_int }
+      cycle: { col: cycle, transform: yes_no }
+      cache_size: { col: cache_size, transform: seq_int }
+      current_value: { col: last_value, transform: seq_int }
+      data_type: data_type
+
+  triggers:
+    sql: |
+      SELECT
+        tg.tgname AS trigger_name,
+        n.nspname AS table_schema,
+        t.relname AS table_name,
+        CASE
+          WHEN tg.tgtype & 2 = 2 THEN 'BEFORE'
+          WHEN tg.tgtype & 64 = 64 THEN 'INSTEAD OF'
+          ELSE 'AFTER'
+        END AS trigger_type,
+        string_agg(DISTINCT CASE
+          WHEN tg.tgtype & 4 = 4 THEN 'INSERT'
+          WHEN tg.tgtype & 16 = 16 THEN 'UPDATE'
+          WHEN tg.tgtype & 32 = 32 THEN 'DELETE'
+          WHEN tg.tgtype & 128 = 128 THEN 'TRUNCATE'
+        END, '/') AS trigger_event,
+        pg_get_functiondef(tgfoid) AS trigger_body,
+        CASE WHEN tg.tgenabled = 'O' THEN 'ENABLED' ELSE 'DISABLED' END AS status,
+        CASE WHEN tg.tgtype & 1 = 1 THEN 'ROW' ELSE 'STATEMENT' END AS for_each,
+        COALESCE(pg_get_expr(tg.tgqual, tg.tgrelid), '') AS when_clause,
+        COALESCE(obj_description(tg.oid, 'pg_trigger'), '') AS description,
+        'PLPGSQL' AS language
+      FROM pg_trigger tg
+      JOIN pg_class t ON tg.tgrelid = t.oid
+      JOIN pg_namespace n ON t.relnamespace = n.oid
+      WHERE n.nspname = $1
+        AND NOT tg.tgisinternal
+      GROUP BY tg.oid, tg.tgname, n.nspname, t.relname, tg.tgtype, tg.tgfoid, tg.tgenabled, tg.tgrelid, tg.tgqual
+      ORDER BY tg.tgname
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      trigger_name: trigger_name
+      table_schema: table_schema
+      table_name: table_name
+      trigger_type: trigger_type
+      trigger_event: trigger_event
+      trigger_body: trigger_body
+      status: status
+      for_each: for_each
+      when_clause: when_clause
+      description: description
+      language: { col: language, default: "PLPGSQL" }
+
+  functions:
+    sql: |
+      SELECT
+        p.proname,
+        CASE p.prokind WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END AS kind,
+        pg_get_functiondef(p.oid) AS funcdef,
+        pg_get_function_result(p.oid) AS result_type,
+        COALESCE(l.lanname, '') AS language
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      LEFT JOIN pg_language l ON l.oid = p.prolang
+      WHERE n.nspname = $1
+      ORDER BY p.proname
+    fallback_sql:
+      - |
+        SELECT
+          p.proname,
+          'FUNCTION' AS kind,
+          pg_get_functiondef(p.oid) AS funcdef,
+          pg_get_function_result(p.oid) AS result_type,
+          COALESCE(l.lanname, '') AS language
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        LEFT JOIN pg_language l ON l.oid = p.prolang
+        WHERE n.nspname = $1
+        ORDER BY p.proname
+    binds: ["schema"]
+    on_error: fail
+    mapping:
+      function_name: proname
+      function_type: kind
+      function_body: funcdef
+      return_type: result_type
+      language: language
+      status: { default: "ENABLED" }

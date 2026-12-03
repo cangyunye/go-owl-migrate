@@ -419,9 +419,15 @@ type ColumnInfo struct {
 func (e *Exporter) getColumns(ctx context.Context, tbl *md.TableDef) ([]ColumnInfo, error) {
 	query := fmt.Sprintf("SELECT * FROM %s.%s WHERE 1=0",
 		e.quoteIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
+	if e.logger != nil {
+		e.logger.Debug("exporter.get_columns",
+			zap.String("table", tbl.TableSchema+"."+tbl.TableName),
+			zap.String("sql", query),
+		)
+	}
 	rows, err := e.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("probe columns (%s): %w", query, err)
 	}
 	defer rows.Close()
 
@@ -593,10 +599,22 @@ func (e *Exporter) fetchBatch(ctx context.Context, tbl *md.TableDef, columns []C
 		return nil, nil, err
 	}
 	query := e.buildBatchQuery(tbl, colNames, quotedPKs, pkCols, len(lastVals) > 0, offset, where)
+	if e.logger != nil {
+		e.logger.Debug("exporter.fetch_batch",
+			zap.String("table", tbl.TableSchema+"."+tbl.TableName),
+			zap.Int("offset", offset),
+			zap.Int("cursor_args", len(lastVals)),
+			zap.String("sql", query),
+		)
+	}
 
 	rows, err := e.db.QueryContext(ctx, query, lastVals...)
 	if err != nil {
-		return nil, nil, err
+		hint := ""
+		if len(pkCols) > 1 && len(lastVals) > 0 {
+			hint = " (composite PK cursor query failed; for distributed proxies like GoldenDB try export.batch.method: offset)"
+		}
+		return nil, nil, fmt.Errorf("%w%s [SQL: %s]", err, hint, query)
 	}
 	defer rows.Close()
 

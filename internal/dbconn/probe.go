@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/cangyunye/owljdbc"
 )
 
 // ServerEncoding reports the server-side character set discovered by
@@ -22,12 +24,15 @@ func probeFamily(dbType string) (string, error) {
 	switch t {
 	case "oracle", "oceanbase-oracle", "timesten", "dm", "goldendb-oracle":
 		return "oracle", nil
-	case "mysql", "mariadb", "oceanbase-mysql", "goldendb-mysql":
+	case "mysql", "mariadb", "oceanbase", "oceanbase-mysql", "goldendb", "goldendb-mysql":
 		return "mysql", nil
-	case "postgres", "opengaussdb", "opengaussdb-mysql", "opengaussdb-oracle",
+	case "postgres", "postgresql", "opengaussdb", "opengaussdb-mysql", "opengaussdb-oracle",
 		"panweidb", "panweidb-mysql", "panweidb-oracle", "kingbase":
 		return "postgres", nil
 	default:
+		if f := owljdbc.ProfileFamily(t); f != "" {
+			return f, nil
+		}
 		return "", fmt.Errorf("server encoding probe unsupported for database type %q", dbType)
 	}
 }

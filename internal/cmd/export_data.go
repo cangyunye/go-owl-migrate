@@ -9,6 +9,7 @@ import (
 	_ "github.com/sijms/go-ora/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor"
 	"github.com/cangyunye/go-owl-migrate/internal/service"
 	"github.com/cangyunye/go-owl-migrate/internal/transfer/exporter"
 )
@@ -171,10 +172,10 @@ Use -d <dir> for offline CSV input,
 Run 'owl-migrate init --scenario export' to generate a proper config.`)
 		}
 
-		sm, err := loadSchemaModel(cfg)
-		if err != nil {
-			return err
-		}
+			sm, err := loadSchemaModelForObjects(cfg, extractor.CoreDataObjects())
+			if err != nil {
+				return err
+			}
 
 		db, err := openDB(cfg.Source)
 		if err != nil {

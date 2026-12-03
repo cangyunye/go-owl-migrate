@@ -10,24 +10,35 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/cangyunye/go-owl-migrate/internal/config"
-	"github.com/cangyunye/go-owl-migrate/internal/transfer/exporter"
 	"github.com/cangyunye/go-owl-migrate/internal/dbconn"
+	"github.com/cangyunye/go-owl-migrate/internal/logger"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
 	csvpkg "github.com/cangyunye/go-owl-migrate/internal/metadata/csv"
 	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor"
+	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor/profile"
 	xlsxpkg "github.com/cangyunye/go-owl-migrate/internal/metadata/xlsx"
+	"github.com/cangyunye/go-owl-migrate/internal/transfer/exporter"
 )
 
 // loadSchemaModel loads metadata from CSV files, xlsx, or live database based on config.
 func loadSchemaModel(cfg *config.Config) (*md.SchemaModel, error) {
+	return loadSchemaModelForObjects(cfg, nil)
+}
+
+// loadSchemaModelForObjects loads metadata, restricting live DB extraction to
+// objects when non-empty (e.g. CoreDataObjects() for export data so peripheral
+// dictionary differences on GoldenDB/DM never block data export).
+func loadSchemaModelForObjects(cfg *config.Config, objects md.ObjectSet) (*md.SchemaModel, error) {
 	switch cfg.Metadata.Type {
 	case "csv":
 		return loadCSVModel(cfg.Metadata.CSV.Path, cfg.Metadata.CSV.ColumnNameMatching)
 	case "xlsx":
 		return loadXLSXModel(cfg.Metadata.XLSX.Path, cfg.Metadata.XLSX.DataOutputDir)
 	case "database":
-		return loadDBModel(cfg.Source)
+		return loadDBModelWithProfile(cfg.Source, objects, cfg.Metadata.Profile)
 	default:
 		return nil, fmt.Errorf("unsupported metadata type %q", cfg.Metadata.Type)
 	}
@@ -88,6 +99,26 @@ func loadCSVModel(csvDir, columnNameMatching string) (*md.SchemaModel, error) {
 
 // loadDBModel connects to a live database and extracts full schema metadata.
 func loadDBModel(src config.DBConfig) (*md.SchemaModel, error) {
+	return loadDBModelObjects(src, nil)
+}
+
+func extractorLogger() *zap.Logger {
+	lvl := logLevel
+	if lvl == "" {
+		lvl = "info"
+	}
+	l, err := logger.New(logger.Config{Level: lvl, Format: "text"})
+	if err != nil {
+		return zap.NewNop()
+	}
+	return l
+}
+
+func loadDBModelObjects(src config.DBConfig, objects md.ObjectSet) (*md.SchemaModel, error) {
+	return loadDBModelWithProfile(src, objects, "")
+}
+
+func loadDBModelWithProfile(src config.DBConfig, objects md.ObjectSet, profilePath string) (*md.SchemaModel, error) {
 	if src.DSN == "" {
 		return nil, fmt.Errorf("source.dsn is required when metadata.type is 'database'")
 	}
@@ -96,6 +127,26 @@ func loadDBModel(src config.DBConfig) (*md.SchemaModel, error) {
 	// for a sqlite source could never execute.
 	if src.Schema == "" && !isEmbedded(src.Type) {
 		return nil, fmt.Errorf("source.schema is required when metadata.type is 'database'")
+	}
+
+	var profOverride *profile.Profile
+	if strings.TrimSpace(profilePath) != "" {
+		raw, err := os.ReadFile(profilePath)
+		if err != nil {
+			return nil, fmt.Errorf("read metadata.profile %q: %w", profilePath, err)
+		}
+		draft, err := profile.Parse(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse metadata.profile %q: %w", profilePath, err)
+		}
+		resolved, err := extractor.Profiles().ResolveDraft(draft)
+		if err != nil {
+			return nil, fmt.Errorf("resolve metadata.profile %q: %w", profilePath, err)
+		}
+		if err := profile.Validate(resolved); err != nil {
+			return nil, err
+		}
+		profOverride = resolved
 	}
 
 	db, err := openDB(src)
@@ -110,7 +161,11 @@ func loadDBModel(src config.DBConfig) (*md.SchemaModel, error) {
 		return nil, connFailure("ping", "source for metadata extraction", src, err)
 	}
 
-	sm, err := extractor.Extract(db, dbconn.MetadataSourceType(src), src.Schema)
+	sm, err := extractor.ExtractWithOptions(context.Background(), db, dbconn.MetadataSourceType(src), src.Schema, extractor.ExtractOptions{
+		Objects:         objects,
+		Logger:          extractorLogger(),
+		ProfileOverride: profOverride,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("extract metadata from %s: %w", src.Type, err)
 	}

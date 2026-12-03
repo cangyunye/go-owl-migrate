@@ -1,0 +1,13 @@
+version: 1
+name: oceanbase-oracle
+display_name: "OceanBase (Oracle 模式)"
+description: "OceanBase Oracle 租户（TNS / go-ora 或 JDBC）：窄字典列查询 + v$version >= 4.3.3 物化视图门禁"
+extends: oracle-narrow
+family: oracle
+placeholder: ":N"
+schema_case: preserve
+
+queries:
+  mviews:
+    enrich: oracle_mviews_ob_guard
+    on_error: fail

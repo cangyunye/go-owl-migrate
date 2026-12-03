@@ -1,0 +1,36 @@
+version: 1
+name: oceanbase-mysql
+display_name: "OceanBase (MySQL 模式)"
+description: "OceanBase MySQL 租户：复用 MySQL information_schema 并扩展 oceanbase.__all_sequence_object 原生序列查询"
+extends: mysql
+family: mysql
+placeholder: "?"
+schema_case: preserve
+
+queries:
+  sequences:
+    sql: |
+      SELECT
+        s.sequence_name,
+        s.start_with,
+        s.increment_by,
+        s.min_value,
+        s.max_value,
+        s.cache_size,
+        s.order_flag,
+        s.cycle_flag
+      FROM oceanbase.__all_sequence_object s
+      JOIN oceanbase.__all_database d ON d.database_id = s.database_id
+      WHERE d.database_name = ?
+      ORDER BY s.sequence_name
+    binds: ["schema"]
+    on_error: warn_empty
+    mapping:
+      sequence_name: sequence_name
+      start_value: { col: start_with, transform: seq_int }
+      increment_by: { col: increment_by, transform: seq_int }
+      min_value: { col: min_value, transform: seq_int }
+      max_value: { col: max_value, transform: seq_int }
+      cache_size: { col: cache_size, transform: seq_int }
+      order_flag: { col: order_flag, transform: ob_yes_no }
+      cycle: { col: cycle_flag, transform: ob_yes_no }

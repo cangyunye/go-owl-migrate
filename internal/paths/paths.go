@@ -57,6 +57,24 @@ func DataSourcesDir() string {
 	return filepath.Join(Home(), "datasources")
 }
 
+// ProfilesDir stores user-defined and overridden YAML metadata/JDBC profiles
+// (~/.owl/migrate/profiles/<type>.yaml).
+func ProfilesDir() string {
+	return filepath.Join(Home(), "profiles")
+}
+
+// JarsDir is the default persistent directory for uploaded JDBC driver JARs
+// and owl-agent.jar (~/.owl/migrate/jars).
+func JarsDir() string {
+	return filepath.Join(Home(), "jars")
+}
+
+// AgentSettingsFile persists global agent channel settings (jars_dir, agent_jar,
+// java_home) shared across configs and worker subprocesses.
+func AgentSettingsFile() string {
+	return filepath.Join(Home(), "agent.yaml")
+}
+
 // AISessionsDir is where the optional AI conversation-session database lives.
 func AISessionsDir() string {
 	return filepath.Join(Home(), "ai", "sessions")
