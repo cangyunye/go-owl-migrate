@@ -149,11 +149,11 @@ async function loadArtifacts() {
     const sql = sqlResp && sqlResp.has_sql ? sqlResp : null;
     if (!dataFiles.length && !sql) { panel.hidden = true; return; }
     panel.hidden = false;
-    const bundleBase = window.api.downloadURL('/api/v1/jobs/' + currentJobId + '/artifacts/download?format=');
+    const bundleBase = '/api/v1/jobs/' + currentJobId + '/artifacts/download';
     const bundleTgz = document.getElementById('artifacts-bundle-tgz');
     const bundleZip = document.getElementById('artifacts-bundle-zip');
-    if (bundleTgz) bundleTgz.href = bundleBase + 'tar.gz';
-    if (bundleZip) bundleZip.href = bundleBase + 'zip';
+    if (bundleTgz) bundleTgz.href = window.api.downloadURL(bundleBase + '?format=tar.gz');
+    if (bundleZip) bundleZip.href = window.api.downloadURL(bundleBase + '?format=zip');
 
     const dirEl = document.getElementById('files-dir');
     if (dirEl) dirEl.textContent = (filesResp && filesResp.dir) || '';
@@ -175,9 +175,9 @@ async function loadArtifacts() {
             '<tr><td class="mono">' + escapeHtml(f.name) + '</td>' +
             '<td class="mono">' + (window.humanSize ? window.humanSize(f.size) : f.size) + '</td></tr>'
         ).join('');
-        const base = window.api.downloadURL('/api/v1/jobs/' + currentJobId + '/output/download?format=');
-        document.getElementById('sql-bundle-tgz').href = base + 'tar.gz';
-        document.getElementById('sql-bundle-zip').href = base + 'zip';
+        const base = '/api/v1/jobs/' + currentJobId + '/output/download';
+        document.getElementById('sql-bundle-tgz').href = window.api.downloadURL(base + '?format=tar.gz');
+        document.getElementById('sql-bundle-zip').href = window.api.downloadURL(base + '?format=zip');
     } else {
         sqlSec.hidden = true;
     }

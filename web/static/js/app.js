@@ -35,7 +35,12 @@ const api = {
     del(path) { return fetch(path, { method: 'DELETE', headers: this._headers() }).then(r => this._handle(r)); },
     /* Download URLs can't send an Authorization header (plain <a href>
        navigation), so the token travels as a query param — the server accepts
-       it on download routes only. */
+       it on download routes only.
+       IMPORTANT: `path` must be the COMPLETE query — build every parameter
+       into the argument (`downloadURL(x + '?format=' + fmt)`). Appending
+       anything to the RETURN value would glue it onto the token
+       (`...&token=TOKENzip`) and the download 401s. The web package has a
+       static guard test enforcing this. */
     downloadURL(path) {
         const t = this.getToken();
         if (!t) return path;

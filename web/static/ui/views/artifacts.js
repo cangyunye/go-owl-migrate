@@ -38,7 +38,7 @@ async function loadArtifacts() {
         bodyEl.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-3);padding:20px">暂无任务产物</td></tr>';
     } else {
         bodyEl.innerHTML = jobs.map(j => {
-            const base = window.api.downloadURL('/api/v1/jobs/' + encodeURIComponent(j.job_id) + '/artifacts/download?format=');
+            const base = '/api/v1/jobs/' + encodeURIComponent(j.job_id) + '/artifacts/download';
             return '<tr>'
                 + '<td class="mono"><a href="#/jobs/' + encodeURIComponent(j.job_id) + '">' + escapeHtml(j.job_id) + '</a></td>'
                 + '<td class="mono">' + escapeHtml(j.type) + '</td>'
@@ -47,8 +47,8 @@ async function loadArtifacts() {
                 + '<td class="mono">' + escapeHtml(human(j.total_size)) + '</td>'
                 + '<td class="mono">' + escapeHtml(fmtTime(j.created_at)) + '</td>'
                 + '<td>'
-                +   '<a class="btn-ghost btn-sm" href="' + base + 'tar.gz">tar.gz</a> '
-                +   '<a class="btn-ghost btn-sm" href="' + base + 'zip">zip</a>'
+                +   '<a class="btn-ghost btn-sm" href="' + window.api.downloadURL(base + '?format=tar.gz') + '">tar.gz</a> '
+                +   '<a class="btn-ghost btn-sm" href="' + window.api.downloadURL(base + '?format=zip') + '">zip</a>'
                 + '</td>'
                 + '</tr>';
         }).join('');
