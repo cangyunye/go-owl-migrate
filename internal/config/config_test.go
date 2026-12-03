@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,10 @@ func TestTargetDialect_InheritsFromTargetType(t *testing.T) {
 		{"alias and case normalized", "PostgreSQL", "", "postgres", ""},
 		{"mariadb alias", "mariadb", "", "mysql", ""},
 		{"explicit target_dialect wins", "mysql", "oracle", "oracle", ""},
-		{"both empty", "", "", "", "ddl.target_dialect is required"},
+		// Source-only configs (export data / export-metadata) carry no target
+		// side at all: Load leaves the dialect empty instead of rejecting them.
+		{"both empty stays empty", "", "", "", ""},
+		{"unknown dialect rejected", "", "nosuchdb", "", "unknown ddl.target_dialect"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,6 +48,44 @@ func TestTargetDialect_InheritsFromTargetType(t *testing.T) {
 				t.Errorf("DDL.TargetDialect = %q, want %q", cfg.DDL.TargetDialect, tt.want)
 			}
 		})
+	}
+}
+
+// A data-export config has a source but no target and no ddl section — the
+// shape `init --scenario export` and the web export form produce. Load must
+// accept it; only DDL-emitting commands demand a target dialect.
+func TestLoad_SourceOnlyExportConfigNeedsNoTargetDialect(t *testing.T) {
+	t.Setenv("OWL_MIGRATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "export.yaml")
+	yamlText := `metadata:
+  type: database
+source:
+  type: goldendb
+  dsn: "u:p@tcp(127.0.0.1:3306)/app"
+  schema: app
+export:
+  output_dir: ./output/data/
+  format: csv
+`
+	if err := os.WriteFile(path, []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load(source-only export config): %v", err)
+	}
+	if cfg.DDL.TargetDialect != "" {
+		t.Fatalf("DDL.TargetDialect = %q, want it left empty", cfg.DDL.TargetDialect)
+	}
+	if err := cfg.RequireTargetDialect("export ddl"); err == nil ||
+		!strings.Contains(err.Error(), "ddl.target_dialect is required for export ddl") {
+		t.Fatalf("RequireTargetDialect = %v, want the export ddl requirement", err)
+	}
+
+	cfg.DDL.TargetDialect = "goldendb-oracle"
+	if err := cfg.RequireTargetDialect("migrate"); err != nil {
+		t.Fatalf("RequireTargetDialect with dialect set: %v", err)
 	}
 }
 

@@ -182,12 +182,40 @@ func TestBuildBatchQuery_CompositeCursorNotNaiveConjunction(t *testing.T) {
 		[]string{"A", "B"},
 		true,
 		0,
-	"",
+		"",
 	)
 	if strings.Contains(got, `"A" > $1 AND "B" > $2`) {
 		t.Errorf("composite cursor must not use naive conjunction (drops rows): %s", got)
 	}
 	if !strings.Contains(got, `("A", "B") > ($1, $2)`) {
 		t.Errorf("composite cursor must use row-value comparison: %s", got)
+	}
+}
+
+// Oracle-family metadata lookups bind UPPER(:1), so a lowercase schema in the
+// config still finds its tables; the runtime FROM clause must address the same
+// uppercase owner or every probe fails with ORA-00942. Other families keep the
+// configured case verbatim.
+func TestBuildBatchQuerySchemaCase(t *testing.T) {
+	cases := []struct {
+		dbType   string
+		wantFrom string
+	}{
+		{"goldendb-oracle", `FROM "SCOTT"."EMP"`},
+		{"oracle", `FROM "SCOTT"."EMP"`},
+		{"oceanbase-oracle", `FROM "SCOTT"."EMP"`},
+		{"dm", `FROM "SCOTT"."EMP"`},
+		{"postgres", `FROM "scott"."EMP"`},
+		{"mysql", "FROM `scott`.`EMP`"},
+		{"goldendb-mysql", "FROM `scott`.`EMP`"},
+		{"panweidb-oracle", `FROM "scott"."EMP"`},
+	}
+	for _, tc := range cases {
+		e := newTestExporter(tc.dbType)
+		tbl := &md.TableDef{TableSchema: "scott", TableName: "EMP"}
+		got := e.buildBatchQuery(tbl, []string{e.quoteIdent("EMPNO")}, nil, nil, false, 0, "")
+		if !strings.Contains(got, tc.wantFrom) {
+			t.Errorf("%s: buildBatchQuery = %q, want it to address %s", tc.dbType, got, tc.wantFrom)
+		}
 	}
 }

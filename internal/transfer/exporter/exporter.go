@@ -418,7 +418,7 @@ type ColumnInfo struct {
 
 func (e *Exporter) getColumns(ctx context.Context, tbl *md.TableDef) ([]ColumnInfo, error) {
 	query := fmt.Sprintf("SELECT * FROM %s.%s WHERE 1=0",
-		e.quoteIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
+		e.schemaIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
 	if e.logger != nil {
 		e.logger.Debug("exporter.get_columns",
 			zap.String("table", tbl.TableSchema+"."+tbl.TableName),
@@ -664,7 +664,7 @@ func (e *Exporter) detectOraclePagination(ctx context.Context) {
 
 func (e *Exporter) buildBatchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols []string, useCursor bool, offset int, where string) string {
 	selectList := strings.Join(colNames, ", ")
-	from := fmt.Sprintf("%s.%s", e.quoteIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
+	from := fmt.Sprintf("%s.%s", e.schemaIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
 	limit := e.limitClause()
 
 	if e.isOracle() && e.oracleLegacy {
@@ -819,4 +819,16 @@ func (e *Exporter) quoteIdent(name string) string {
 		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 	}
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// schemaIdent quotes the owner segment of a runtime query. Oracle-family
+// metadata lookups resolve the configured schema through UPPER(:1), so a
+// lowercase schema still finds its tables; the data queries must address the
+// same uppercase owner or every table probe fails with ORA-00942. Table and
+// column names are left alone — they come from the dictionary in stored case.
+func (e *Exporter) schemaIdent(schema string) string {
+	if e.isOracle() {
+		schema = strings.ToUpper(schema)
+	}
+	return e.quoteIdent(schema)
 }

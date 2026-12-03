@@ -204,6 +204,39 @@ func TestSQLWriter_mysqlStyle(t *testing.T) {
 	}
 }
 
+// go-sql-driver hands back text, DECIMAL and date columns as []byte; the SQL
+// output must carry the values, not Go slice literals.
+func TestSQLWriter_byteSliceValues(t *testing.T) {
+	dir := t.TempDir()
+	w := &sqlWriter{
+		path:       filepath.Join(dir, "mysql.sql"),
+		schema:     "testdb",
+		table:      "users",
+		quoter:     func(s string) string { return "`" + s + "`" },
+		dialect:    "mysql",
+		nullMarker: "\\N",
+		batchSize:  100,
+	}
+	cols := []ColumnInfo{
+		{Name: "id"},
+		{Name: "name", TypeName: "VARCHAR"},
+		{Name: "salary", TypeName: "DECIMAL"},
+		{Name: "avatar", TypeName: "BLOB"},
+	}
+	w.WriteHeader(cols)
+	w.WriteRow([]any{1, []byte("O'Brien"), []byte("1250.50"), []byte{0xDE, 0xAD}}, cols)
+	w.Close()
+
+	data, _ := os.ReadFile(w.path)
+	got := string(data)
+	if want := "(1, 'O''Brien', 1250.50, 'dead')"; !strings.Contains(got, want) {
+		t.Errorf("SQL output missing %s:\n%s", want, got)
+	}
+	if strings.Contains(got, "[") {
+		t.Errorf("SQL output contains a Go slice literal:\n%s", got)
+	}
+}
+
 func TestXLSXWriter_basic(t *testing.T) {
 	dir := t.TempDir()
 	w := &xlsxWriter{

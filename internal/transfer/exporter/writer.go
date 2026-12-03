@@ -1,10 +1,10 @@
 package exporter
 
 import (
-	"time"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding"
@@ -194,10 +194,21 @@ func (w *sqlWriter) WriteRow(row []any, columns []ColumnInfo) error {
 			vals[i] = "NULL"
 			continue
 		}
-		if t, ok := v.(time.Time); ok {
-			v = t.Format("2006-01-02 15:04:05")
+		var s string
+		switch t := v.(type) {
+		case []byte:
+			// MySQL-family drivers hand back text, DECIMAL and date columns as
+			// []byte; %v would print the Go slice literal instead of the value.
+			if i < len(columns) && isBinaryType(columns[i].TypeName) {
+				s = fmt.Sprintf("%x", t)
+			} else {
+				s = string(t)
+			}
+		case time.Time:
+			s = t.Format("2006-01-02 15:04:05")
+		default:
+			s = fmt.Sprintf("%v", v)
 		}
-		s := fmt.Sprintf("%v", v)
 		vals[i] = generator.FormatSQLValue(s, w.nullMarker, w.dialect)
 	}
 	w.rows = append(w.rows, strings.Join(vals, ", "))

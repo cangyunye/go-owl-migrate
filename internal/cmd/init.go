@@ -138,7 +138,7 @@ Use --scenario to control which sections appear in the generated config:
 			warnUncompiledDialect(targetType)
 
 			cfg := configbuild.BuildScenarioConfig(sc, sourceType, sourceDSN, sourceSchema, targetType, targetDSN, targetSchema, mt)
-			return writeConfig(cfg, outputFile)
+			return writeConfig(cfg, outputFile, scenarioNextCmd(sc, outputFile))
 		},
 	}
 
@@ -268,17 +268,24 @@ func defaultTargetDialect(metaType, srcType string) string {
 }
 
 // scenarioTargetDefaultable reports whether the given scenario can run without
-// --target-type and without interactive prompts: only DDL/validate-style
-// scenarios where the target is a defaultable dialect, and only when all
+// --target-type and without interactive prompts: the source-only scenarios
+// (export, export-metadata), the scenarios whose target is a defaultable
+// dialect (export-ddl, gen-select, validate, export-insert), and only when all
 // required source inputs are present.
 func scenarioTargetDefaultable(scenario, metaType, srcType, srcDSN, srcSchema string) bool {
+	database := strings.ToLower(metaType) == "database"
 	switch scenario {
-	case "export-ddl", "gen-ddl", "validate":
+	case "export", "export-metadata":
+		// No target side at all: the source inputs below are the whole config.
+	case "export-ddl", "gen-ddl", "gen-select", "validate", "export-insert", "gen-insert":
+		if !database {
+			return true // csv/xlsx metadata: paths have defaults, target defaults to postgres
+		}
 	default:
 		return false
 	}
-	if strings.ToLower(metaType) != "database" {
-		return true // csv/xlsx metadata: paths have defaults, target defaults to postgres
+	if !database {
+		return false // export / export-metadata read a live database
 	}
 	if srcType == "" || srcDSN == "" {
 		return false
@@ -287,6 +294,29 @@ func scenarioTargetDefaultable(scenario, metaType, srcType, srcDSN, srcSchema st
 		return false
 	}
 	return true
+}
+
+// scenarioNextCmd is the command the generated config is meant to be run with;
+// it heads the written file as a copy-paste hint.
+func scenarioNextCmd(scenario, outputPath string) string {
+	switch scenario {
+	case "export":
+		return "owl-migrate export data -c " + outputPath
+	case "export-metadata":
+		return "owl-migrate export-metadata -c " + outputPath
+	case "import":
+		return "owl-migrate import -c " + outputPath
+	case "export-insert", "gen-insert":
+		return "owl-migrate export insert -c " + outputPath
+	case "gen-select":
+		return "owl-migrate gen-select -c " + outputPath
+	case "export-ddl", "gen-ddl":
+		return "owl-migrate export ddl  -c " + outputPath
+	case "validate":
+		return "owl-migrate validate -c " + outputPath
+	default:
+		return "owl-migrate migrate  -c " + outputPath
+	}
 }
 
 // askDSN prompts for a DSN, showing a dialect-specific example as hint.
@@ -722,8 +752,7 @@ func interactiveExportMetadata(r *bufio.Reader, outputPath string) error {
 		fmt.Printf("  ⚠️  format sql 仅 oracle 家族有意义（当前 source=%s）；命令执行时会拒绝，建议改用 csv\n", srcType)
 	}
 
-	// 与 flag 模式（--scenario export-metadata）同一构建器，两条路径产出同构
-	// 配置（含 config.Load 必需的 ddl.target_dialect 继承）。
+	// 与 flag 模式（--scenario export-metadata）同一构建器，两条路径产出同构配置。
 	cfg := configbuild.BuildScenarioConfig("export-metadata", srcType, srcDSN, srcSchema, "", "", "", "database")
 	// 向导选定的输出格式不是配置字段（export-metadata 用 --format flag），
 	// 写进文件头"下一步命令"，用户照抄即可带上自己选的格式。
@@ -1161,6 +1190,9 @@ func writeConfig(cfg *config.Config, outputPath string, nextCmds ...string) erro
 		for _, c := range nextCmds {
 			header += "#   " + c + "\n"
 		}
+	} else if cfg.Target.Type == "" && cfg.Export.OutputDir != "" {
+		// Data export reads only the source: no DDL and no target to migrate to.
+		header += "#   owl-migrate export data -c " + outputPath + "\n"
 	} else if cfg.SelectGen.OutputDir != "" && cfg.Export.OutputDir == "" && cfg.Target.DSN == "" {
 		header += "#   owl-migrate gen-select -c " + outputPath + "\n"
 	} else if cfg.DDL.TargetDialect != "" && cfg.Target.DSN == "" && cfg.Metadata.Type != "" {

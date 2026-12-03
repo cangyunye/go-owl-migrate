@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,5 +120,75 @@ func TestSplitWhereList(t *testing.T) {
 		if _, err := splitWhereList(bad); err == nil {
 			t.Errorf("must reject %q", bad)
 		}
+	}
+}
+
+// Source-only scenarios must be reachable from flags alone: CI has no stdin, so
+// falling into the wizard aborts with "stdin closed".
+func TestScenarioTargetDefaultable(t *testing.T) {
+	cases := []struct {
+		name     string
+		scenario string
+		meta     string
+		srcType  string
+		srcDSN   string
+		schema   string
+		want     bool
+	}{
+		{"export with source inputs", "export", "database", "goldendb", "dsn", "app", true},
+		{"export-metadata with source inputs", "export-metadata", "database", "oracle", "dsn", "SCOTT", true},
+		{"export missing schema", "export", "database", "goldendb", "dsn", "", false},
+		{"export missing dsn", "export", "database", "goldendb", "", "app", false},
+		{"export needs a live database", "export", "csv", "goldendb", "dsn", "app", false},
+		{"export-metadata needs a live database", "export-metadata", "xlsx", "oracle", "dsn", "SCOTT", false},
+		{"gen-select defaults to the source dialect", "gen-select", "database", "mysql", "dsn", "shop", true},
+		{"export-insert from csv defaults to postgres", "export-insert", "csv", "", "", "", true},
+		{"export-ddl from csv keeps its default", "export-ddl", "csv", "", "", "", true},
+		{"migrate always needs a target", "migrate", "database", "oracle", "dsn", "SCOTT", false},
+		{"import always needs a target", "import", "csv", "", "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scenarioTargetDefaultable(tc.scenario, tc.meta, tc.srcType, tc.srcDSN, tc.schema); got != tc.want {
+				t.Fatalf("scenarioTargetDefaultable(%s, %s) = %v, want %v", tc.scenario, tc.meta, got, tc.want)
+			}
+		})
+	}
+}
+
+// `init --scenario export` with the source flags given must not fall into the
+// wizard, and the file it writes must load — `export data` reloads it through
+// config.Load.
+func TestInitExportScenarioIsNonInteractiveAndLoadable(t *testing.T) {
+	t.Setenv("OWL_MIGRATE_HOME", t.TempDir())
+	withStdin(t, "")
+	out := filepath.Join(t.TempDir(), "export.yaml")
+	cmd := initCmd()
+	cmd.SetArgs([]string{
+		"--scenario", "export",
+		"--source-type", "goldendb",
+		"--source-dsn", "u:p@tcp(127.0.0.1:3306)/app",
+		"--source-schema", "app",
+		"-o", out,
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("init --scenario export: %v", err)
+	}
+
+	cfg, err := config.Load(out)
+	if err != nil {
+		t.Fatalf("config.Load(export config): %v", err)
+	}
+	if cfg.Source.Type != "goldendb" || cfg.Export.OutputDir == "" {
+		t.Fatalf("unexpected export config: source=%q output_dir=%q", cfg.Source.Type, cfg.Export.OutputDir)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hint := "owl-migrate export data -c " + out; !strings.Contains(string(data), hint) {
+		t.Errorf("export config should point at %q:\n%s", hint, data)
 	}
 }

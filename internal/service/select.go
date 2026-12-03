@@ -16,6 +16,9 @@ func GenerateSelect(sm *md.SchemaModel, cfg *config.Config, include []string, ba
 	if len(include) > 0 {
 		sm = filterSchemaTables(sm, include)
 	}
+	if err := cfg.RequireTargetDialect("gen-select"); err != nil {
+		return nil, err
+	}
 	d, err := registry.Get(cfg.DDL.TargetDialect)
 	if err != nil {
 		return nil, err

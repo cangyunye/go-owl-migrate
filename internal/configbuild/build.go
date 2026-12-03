@@ -107,10 +107,10 @@ func BuildScenarioConfig(scenario, srcType, srcDSN, srcSchema, tgtType, tgtDSN, 
 			},
 		}
 	case "export-metadata":
-		// ddl.target_dialect is unconditional in config.Load, so it must be
-		// set even though metadata export generates no DDL; inherit the
-		// source dialect (the documented fallback) instead of failing
-		// validation on a freshly generated config.
+		// Metadata export generates no DDL and config.Load does not require a
+		// target dialect, but the config keeps the source dialect as
+		// ddl.target_dialect so scenario detection and the web form round-trip
+		// classify it with the other source-only configs.
 		return &config.Config{
 			General:  config.GeneralConfig{LogLevel: "info"},
 			Metadata: config.MetadataConfig{Type: "database"},

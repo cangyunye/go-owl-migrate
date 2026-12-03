@@ -222,8 +222,9 @@ func BuildFromSlots(req SlotRequest) (*config.Config, error) {
 	if req.Target != nil {
 		applyEndpoint(&cfg.Target, *req.Target)
 	}
-	// 无 target 的场景（export/validate/gen-select）Load 仍要求目标方言：
-	// 缺省用源方言（同构导出是最常见语义；INSERT 语法方言可经 ddl 槽位覆盖）。
+	// 无 target 的场景（export/validate/gen-select）生成同构 DDL/SELECT 仍需
+	// 目标方言：缺省用源方言（同构导出是最常见语义；INSERT 语法方言可经 ddl
+	// 槽位覆盖）。config.Load 本身不强制该字段。
 	if cfg.DDL.TargetDialect == "" && cfg.Target.Type == "" {
 		cfg.DDL.TargetDialect = req.Source.Type
 	}

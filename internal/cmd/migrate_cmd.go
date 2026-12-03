@@ -1,13 +1,13 @@
 package cmd
 
 import (
-	"sort"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -83,6 +83,13 @@ Use --tables to restrict the migration to specific tables.`,
 		cfg, err := loadConfigFile(false)
 		if err != nil {
 			return err
+		}
+		// 目标表 DDL 与 sql-out 的 INSERT 语法都取自目标方言；仅 --skip-ddl 的
+		// 纯数据迁移不需要（此时 target.type 已随连接配置给出）。
+		if !skipDDL || sqlOut != "" {
+			if err := cfg.RequireTargetDialect("migrate"); err != nil {
+				return err
+			}
 		}
 		if include := splitTableList(tablesFlag); len(include) > 0 {
 			cfg.Export.Tables.Include = include
@@ -517,14 +524,14 @@ Use --tables to restrict the migration to specific tables.`,
 								status = "⚠️"
 							}
 							fmt.Printf("  %s %s.%s: %d/%d rows\n", status, r.Schema, r.Table, r.Actual, r.Expected)
-						report.AddTable(r.Schema, r.Table, r.Expected, r.Actual, r.Skipped, r.Errors, "")
-						if pw != nil {
-							errMsg := ""
-							if r.Errors > 0 {
-								errMsg = fmt.Sprintf("%d rows failed to import", r.Errors)
+							report.AddTable(r.Schema, r.Table, r.Expected, r.Actual, r.Skipped, r.Errors, "")
+							if pw != nil {
+								errMsg := ""
+								if r.Errors > 0 {
+									errMsg = fmt.Sprintf("%d rows failed to import", r.Errors)
+								}
+								pw.WriteImportComplete(tbl.TableSchema, tbl.TableName, r.Actual, r.Skipped, errMsg)
 							}
-							pw.WriteImportComplete(tbl.TableSchema, tbl.TableName, r.Actual, r.Skipped, errMsg)
-						}
 						}
 						break
 					}

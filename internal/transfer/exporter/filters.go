@@ -19,6 +19,7 @@ import (
 //   - ';'            → multi-statement
 //   - '--' / '/*'    → comment truncation
 //   - '?' / ':123'   → bind placeholders collide with the keyset-cursor args
+//
 // Volatile functions are warned about (not rejected): keyset pagination
 // requires the predicate to be deterministic per row.
 var (
@@ -149,7 +150,7 @@ func (e *Exporter) ValidateFilters(ctx context.Context, tables []*md.TableDef) e
 		if frag == "" {
 			continue
 		}
-		from := fmt.Sprintf("%s.%s", e.quoteIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
+		from := fmt.Sprintf("%s.%s", e.schemaIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
 		query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s", from, frag)
 		var n int64
 		if err := e.db.QueryRowContext(ctx, query).Scan(&n); err != nil {

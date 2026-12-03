@@ -271,6 +271,9 @@ func isNumericTypeName(t string) bool {
 //   - 列类型按源→目标方言在 LogicalType 边界转换（跨类型族）或补限定（同族）。
 //   - 序列/同义词/函数/包/包体按模型实际 owner 分组生成（多 owner 正确性）。
 func GenerateDDL(sm *md.SchemaModel, cfg *config.Config, include []string, noQuote *bool, outDir string) ([]string, error) {
+	if err := cfg.RequireTargetDialect("export ddl"); err != nil {
+		return nil, err
+	}
 	d, err := registry.Get(cfg.DDL.TargetDialect)
 	if err != nil {
 		return nil, fmt.Errorf("unknown target dialect: %w", err)

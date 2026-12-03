@@ -16,13 +16,13 @@ import (
 
 // MarshalYAML implements yaml.Marshaler to omit empty config sections.
 func (c *Config) MarshalYAML() (interface{}, error) {
-		type metaAlias struct {
-			Type    string      `yaml:"type"`
-			CSV     *CSVConfig  `yaml:"csv,omitempty"`
-			XLSX    *XLSXConfig `yaml:"xlsx,omitempty"`
-			Files   []string    `yaml:"files,omitempty"`
-			Profile string      `yaml:"profile,omitempty"`
-		}
+	type metaAlias struct {
+		Type    string      `yaml:"type"`
+		CSV     *CSVConfig  `yaml:"csv,omitempty"`
+		XLSX    *XLSXConfig `yaml:"xlsx,omitempty"`
+		Files   []string    `yaml:"files,omitempty"`
+		Profile string      `yaml:"profile,omitempty"`
+	}
 	m := struct {
 		General    GeneralConfig    `yaml:"general"`
 		Metadata   metaAlias        `yaml:"metadata"`
@@ -39,10 +39,10 @@ func (c *Config) MarshalYAML() (interface{}, error) {
 		AI         *AIConfig        `yaml:"ai,omitempty"`
 	}{
 		General: c.General,
-			Metadata: metaAlias{
-				Type:    c.Metadata.Type,
-				Profile: c.Metadata.Profile,
-			},
+		Metadata: metaAlias{
+			Type:    c.Metadata.Type,
+			Profile: c.Metadata.Profile,
+		},
 	}
 	if c.Metadata.CSV.Path != "" || c.Metadata.CSV.HasHeader {
 		v := c.Metadata.CSV
@@ -674,16 +674,16 @@ type ImportBatchConfig struct {
 
 // DataTransforms holds data transformation rules.
 type DataTransforms struct {
-	DatetimeFormat           string   `yaml:"datetime_format,omitempty"`
+	DatetimeFormat string `yaml:"datetime_format,omitempty"`
 	// ColumnDatetimeFormats overrides DatetimeFormat per column. Keys are
 	// "SCHEMA.TABLE.COLUMN" (case-insensitive on lookup); values use the same
 	// compact-template grammar (yyyyMMddHHmmss / yyyyMMdd).
 	ColumnDatetimeFormats    map[string]string `yaml:"column_datetime_formats,omitempty"`
-	DatetimeFormatFallback   []string `yaml:"datetime_format_fallback,omitempty"`
-	DatetimeTruncateToTarget bool     `yaml:"datetime_truncate_to_target,omitempty"`
-	TrimStrings              bool     `yaml:"trim_strings"`
-	NullIf                   []string `yaml:"null_if,omitempty"`
-	SourceEncoding           string   `yaml:"source_encoding,omitempty"` // e.g. "GBK", "" = UTF-8
+	DatetimeFormatFallback   []string          `yaml:"datetime_format_fallback,omitempty"`
+	DatetimeTruncateToTarget bool              `yaml:"datetime_truncate_to_target,omitempty"`
+	TrimStrings              bool              `yaml:"trim_strings"`
+	NullIf                   []string          `yaml:"null_if,omitempty"`
+	SourceEncoding           string            `yaml:"source_encoding,omitempty"` // e.g. "GBK", "" = UTF-8
 }
 
 // BatchConfig holds shared batch processing settings.
@@ -802,21 +802,21 @@ func (c *Config) ApplyDefaults() {
 	if c.AI != (AIConfig{}) {
 		c.AI.ApplyDefaults()
 	}
-		// Inherit persistent global agent settings (~/.owl/migrate/agent.yaml) when
-		// the current config leaves agent fields blank, then flow into per-endpoint
-		// DBConfig so dbconn.Open resolves jars/JVM consistently across configs.
-		if g := loadGlobalAgentConfig(); g != (AgentConfig{}) {
-			if c.Agent.JarsDir == "" {
-				c.Agent.JarsDir = g.JarsDir
-			}
-			if c.Agent.AgentJar == "" {
-				c.Agent.AgentJar = g.AgentJar
-			}
-			if c.Agent.JavaHome == "" {
-				c.Agent.JavaHome = g.JavaHome
-			}
+	// Inherit persistent global agent settings (~/.owl/migrate/agent.yaml) when
+	// the current config leaves agent fields blank, then flow into per-endpoint
+	// DBConfig so dbconn.Open resolves jars/JVM consistently across configs.
+	if g := loadGlobalAgentConfig(); g != (AgentConfig{}) {
+		if c.Agent.JarsDir == "" {
+			c.Agent.JarsDir = g.JarsDir
 		}
-		for _, db := range []*DBConfig{&c.Source, &c.Target} {
+		if c.Agent.AgentJar == "" {
+			c.Agent.AgentJar = g.AgentJar
+		}
+		if c.Agent.JavaHome == "" {
+			c.Agent.JavaHome = g.JavaHome
+		}
+	}
+	for _, db := range []*DBConfig{&c.Source, &c.Target} {
 		if db.Agent.JarsDir == "" {
 			db.Agent.JarsDir = c.Agent.JarsDir
 		}
@@ -839,18 +839,18 @@ func (c *Config) ApplyDefaults() {
 	if c.DDL.TableFilter.Include == nil {
 		c.DDL.TableFilter.Include = []string{"*"}
 	}
-		if c.DDL.TargetDialect == "" && c.Target.Type != "" {
-			t := strings.ToLower(strings.TrimSpace(c.Target.Type))
-			if alias, ok := dialectAliases[t]; ok {
-				t = alias
-			}
-			if !ValidDialects[t] {
-				if fam := owljdbc.ProfileFamily(t); fam != "" {
-					t = fam
-				}
-			}
-			c.DDL.TargetDialect = t
+	if c.DDL.TargetDialect == "" && c.Target.Type != "" {
+		t := strings.ToLower(strings.TrimSpace(c.Target.Type))
+		if alias, ok := dialectAliases[t]; ok {
+			t = alias
 		}
+		if !ValidDialects[t] {
+			if fam := owljdbc.ProfileFamily(t); fam != "" {
+				t = fam
+			}
+		}
+		c.DDL.TargetDialect = t
+	}
 	if c.Export.Batch.PageSize == 0 {
 		c.Export.Batch.PageSize = 5000
 	}
@@ -934,11 +934,11 @@ func (c *Config) validate() error {
 	if c.Metadata.Type == "xlsx" && c.Metadata.XLSX.Path == "" {
 		return fmt.Errorf("metadata.xlsx.path is required when metadata.type is 'xlsx'")
 	}
-	if c.DDL.TargetDialect == "" {
-		return fmt.Errorf("ddl.target_dialect is required (or set target.type to inherit its dialect)")
-	}
-	if !ValidDialects[c.DDL.TargetDialect] {
-		return fmt.Errorf("unknown ddl.target_dialect %q: must be one of %v", c.DDL.TargetDialect, mapKeys(ValidDialects))
+	// ddl.target_dialect is optional at load time: source-only workflows
+	// (export data, export-metadata, validate, profile test) never emit
+	// target-dialect SQL. Commands that do call RequireTargetDialect.
+	if d := c.DDL.TargetDialect; d != "" && !ValidDialects[d] {
+		return fmt.Errorf("unknown ddl.target_dialect %q: must be one of %v", d, mapKeys(ValidDialects))
 	}
 	if c.DDL.SourceDialect != "" && !ValidDialects[c.DDL.SourceDialect] {
 		return fmt.Errorf("unknown ddl.source_dialect %q: must be one of %v", c.DDL.SourceDialect, mapKeys(ValidDialects))
@@ -994,6 +994,17 @@ func mapKeys(m map[string]bool) []string {
 	return keys
 }
 
+// RequireTargetDialect reports the configuration error for commands that emit
+// target-dialect SQL (DDL, paginated SELECT, target table creation). Load
+// itself does not demand a dialect — a data-export config legitimately has
+// only a source — so the check lives with the commands that need it.
+func (c *Config) RequireTargetDialect(what string) error {
+	if strings.TrimSpace(c.DDL.TargetDialect) == "" {
+		return fmt.Errorf("ddl.target_dialect is required for %s (or set target.type to inherit its dialect)", what)
+	}
+	return nil
+}
+
 // Selector 把 table_filter 转换为一元对象选择器（metadata.ObjectSelector），
 // 供 MatchTable 及请求/生成层共用（ADR-003）。
 func (c TableFilterConfig) Selector() md.ObjectSelector {
@@ -1031,4 +1042,3 @@ func loadGlobalAgentConfig() AgentConfig {
 	}
 	return a
 }
-
