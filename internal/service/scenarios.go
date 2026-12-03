@@ -125,8 +125,9 @@ func agentJarsDir() Field {
 // dsnFamily returns the connection family for a dialect, mirroring what the
 // DSN format example in DSNExamples() implies.
 func dsnFamily(dialect string) string {
-	switch strings.ToLower(dialect) {
-	case "oracle", "goldendb-oracle":
+	d := strings.ToLower(strings.TrimSpace(dialect))
+	switch d {
+	case "oracle", "goldendb-oracle", "dm", "dameng":
 		return familyOracle
 	case "goldendb", "goldendb-mysql", "mysql", "mariadb":
 		return familyMySQL
@@ -135,11 +136,19 @@ func dsnFamily(dialect string) string {
 	case "oceanbase", "oceanbase-mysql":
 		return familyOceanBaseMySQL
 	case "postgres", "postgresql", "opengaussdb", "opengaussdb-mysql", "opengaussdb-oracle",
-		"panweidb", "panweidb-mysql", "panweidb-oracle":
+		"panweidb", "panweidb-mysql", "panweidb-oracle", "kingbase":
 		return familyPostgres
 	case "sqlite3", "duckdb":
 		return familyFile
 	default:
+		switch owljdbc.ProfileFamily(d) {
+		case "oracle":
+			return familyOracle
+		case "mysql":
+			return familyMySQL
+		case "postgres":
+			return familyPostgres
+		}
 		return ""
 	}
 }
@@ -193,12 +202,19 @@ func dsnFamilyMeta() map[string]DSNFamilyMeta {
 	}
 }
 
-// DSNFamilies maps each dialect to its connection family.
+// DSNFamilies maps each dialect (built-in and owljdbc profiles) to its connection family.
 func DSNFamilies() map[string]string {
 	out := map[string]string{}
 	for k := range config.ValidDialects {
 		if f := dsnFamily(k); f != "" {
 			out[k] = f
+		}
+	}
+	for _, t := range owljdbc.ProfileTypes() {
+		if _, exists := out[t]; !exists {
+			if f := dsnFamily(t); f != "" {
+				out[t] = f
+			}
 		}
 	}
 	return out
@@ -237,6 +253,56 @@ func dbSourceFields() []Field {
 		withCond(srcType(), "metadata_type", "database"),
 		withCond(srcDSN(), "metadata_type", "database"),
 		withCond(srcSchema(), "metadata_type", "database"),
+		withCond(srcChannel(), "metadata_type", "database"),
+		withCond(agentJarsDir(), "metadata_type", "database"),
+	}
+}
+
+func truncateBeforeField() Field {
+	return Field{
+		Name:    "truncate_before",
+		Label:   "导入前清空目标表 (TRUNCATE)",
+		Type:    "select",
+		Options: []string{"true", "false"},
+		Default: "true",
+		Help:    "⚠️ true 会在导入前 TRUNCATE 目标表（被外键阻断时回退 DELETE）；如需追加写入请选 false",
+	}
+}
+
+func exportFormatField() Field {
+	return Field{
+		Name:    "export_format",
+		Label:   "导出文件格式",
+		Type:    "select",
+		Options: []string{"csv", "sql", "xlsx", "tsv"},
+		Default: "csv",
+		Help:    "csv（默认，适合导入与大数据量）/ sql（INSERT 语句）/ xlsx（Excel）/ tsv（制表符分隔）",
+	}
+}
+
+func exportBatchMethodField() Field {
+	return Field{
+		Name:    "export_batch_method",
+		Label:   "分页方式",
+		Type:    "select",
+		Options: []string{"cursor", "offset"},
+		Default: "cursor",
+		Help:    "cursor（主键游标分页，性能最佳）；GoldenDB 等分布式代理若对复合主键游标报错可改用 offset",
+	}
+}
+
+func compatModeField(prefix, label string) Field {
+	return Field{
+		Name:    prefix + "_compat_mode",
+		Label:   label,
+		Type:    "select",
+		Options: []string{"", "mysql", "oracle"},
+		Default: "",
+		Help:    "仅 OceanBase / GoldenDB 等双模式库需要：留空自动探测，或显式声明 mysql / oracle",
+		ShowWhen: &FieldCond{
+			Field:  prefix + "_type",
+			Values: []string{"oceanbase", "oceanbase-mysql", "oceanbase-oracle", "goldendb", "goldendb-mysql", "goldendb-oracle"},
+		},
 	}
 }
 
@@ -253,9 +319,9 @@ func ScenarioSchemas() []Scenario {
 			Description: "源库 → 导出 CSV → 目标库，端到端自动完成",
 			Fields: []Field{
 				metaType(), csvPath(), xlsxPath(),
-				srcType(), srcDSN(), srcSchema(), srcChannel(), tablesField(),
-				tgtType(), tgtDSN(), tgtSchema(), tgtChannel(), schemaMappingField(),
-				agentJarsDir(),
+				srcType(), srcDSN(), srcSchema(), srcChannel(), compatModeField("source", "源兼容模式（可选）"), tablesField(),
+				tgtType(), tgtDSN(), tgtSchema(), tgtChannel(), compatModeField("target", "目标兼容模式（可选）"), schemaMappingField(),
+				truncateBeforeField(), exportBatchMethodField(), agentJarsDir(),
 			},
 		},
 		{
@@ -272,15 +338,15 @@ func ScenarioSchemas() []Scenario {
 		},
 		{
 			Name: "export", Label: "导出数据", Command: "owl-migrate export data",
-			Description: "从源库导出 CSV / SQL / XLSX 文件",
-			Fields:      []Field{srcType(), srcDSN(), srcSchema(), srcChannel(), tablesField(), agentJarsDir()},
+			Description: "从源库导出 CSV / SQL / XLSX / TSV 文件",
+			Fields:      []Field{srcType(), srcDSN(), srcSchema(), srcChannel(), compatModeField("source", "源兼容模式（可选）"), tablesField(), exportFormatField(), exportBatchMethodField(), agentJarsDir()},
 		},
 		{
 			Name: "import", Label: "导入数据", Command: "owl-migrate import",
 			Description: "将 CSV 文件导入目标数据库",
 			Fields: []Field{
 				{Name: "data_dir", Label: "CSV 数据目录", Type: "text", Default: "./output/data/", Required: true},
-				tgtType(), withCondRequired(tgtDSN()), tgtSchema(), tgtChannel(), agentJarsDir(),
+				tgtType(), withCondRequired(tgtDSN()), tgtSchema(), tgtChannel(), compatModeField("target", "目标兼容模式（可选）"), truncateBeforeField(), agentJarsDir(),
 			},
 		},
 		{
@@ -297,7 +363,7 @@ func ScenarioSchemas() []Scenario {
 			Name: "export-metadata", Label: "导出元数据", Command: "owl-migrate export-metadata",
 			Description: "从源库抽取表结构元数据",
 			Fields: []Field{
-				srcType(), srcDSN(), srcSchema(), srcChannel(),
+				srcType(), srcDSN(), srcSchema(), srcChannel(), compatModeField("source", "源兼容模式（可选）"),
 				{Name: "format", Label: "输出格式", Type: "select", Options: []string{"csv", "xlsx", "sql"}, Default: "csv"},
 				agentJarsDir(),
 			},
@@ -352,23 +418,185 @@ func DSNExamples() map[string]string {
 // scenario. The struct literals mirror the builders in cmd/init.go so the
 // web UI produces exactly what `owl-migrate init` would.
 func BuildScenarioConfig(name string, v map[string]string) (*config.Config, error) {
+	return MergeScenarioConfig(nil, name, v)
+}
+
+// MergeScenarioConfig builds a scenario Config and preserves advanced YAML
+// fields from base that are not directly modeled by the scenario form (such as
+// owljdbc.profiles, export.filters, export.columns, ddl.type_overrides,
+// ddl.column_types, agent.java_home/agent_jar, metadata.profile, ai, online,
+// extensions, and pool/timeout tuning), preventing silent config loss when
+// operators edit tables or basic form fields in the Web UI.
+func MergeScenarioConfig(base *config.Config, name string, v map[string]string) (*config.Config, error) {
+	var cfg *config.Config
 	switch name {
 	case "migrate":
-		return buildMigrateCfg(v), nil
+		cfg = buildMigrateCfg(v)
 	case "export-ddl", "validate":
-		return buildDDLCfg(v), nil
+		cfg = buildDDLCfg(v)
 	case "gen-select":
-		return buildSelectCfg(v), nil
+		cfg = buildSelectCfg(v)
 	case "export":
-		return buildExportCfg(v), nil
+		cfg = buildExportCfg(v)
 	case "import":
-		return buildImportCfg(v), nil
+		cfg = buildImportCfg(v)
 	case "export-insert":
-		return buildInsertCfg(v), nil
+		cfg = buildInsertCfg(v)
 	case "export-metadata":
-		return buildExportMetadataCfg(v), nil
+		cfg = buildExportMetadataCfg(v)
 	default:
 		return nil, fmt.Errorf("unknown scenario %q", name)
+	}
+	if base != nil {
+		preserveUnmodeledFields(cfg, base, v)
+	}
+	return cfg, nil
+}
+
+func preserveUnmodeledFields(dst, base *config.Config, v map[string]string) {
+	if base.General.LogLevel != "" && dst.General.LogLevel == "info" {
+		dst.General.LogLevel = base.General.LogLevel
+	}
+	if base.General.LogFile != "" {
+		dst.General.LogFile = base.General.LogFile
+	}
+	if base.General.LogFormat != "" {
+		dst.General.LogFormat = base.General.LogFormat
+	}
+	if base.Metadata.Profile != "" && dst.Metadata.Profile == "" {
+		dst.Metadata.Profile = base.Metadata.Profile
+	}
+	if len(base.OwlJDBC.Profiles) > 0 {
+		dst.OwlJDBC.Profiles = make(map[string]config.OwlJDBCProfileSpec, len(base.OwlJDBC.Profiles))
+		for k, spec := range base.OwlJDBC.Profiles {
+			dst.OwlJDBC.Profiles[k] = spec
+		}
+	}
+	if dst.Agent.AgentJar == "" {
+		dst.Agent.AgentJar = base.Agent.AgentJar
+	}
+	if dst.Agent.JavaHome == "" {
+		dst.Agent.JavaHome = base.Agent.JavaHome
+	}
+	if dst.Agent.JarsDir == "" && v["agent_jars_dir"] == "" {
+		dst.Agent.JarsDir = base.Agent.JarsDir
+	}
+	if dst.Source.Agent.AgentJar == "" {
+		dst.Source.Agent.AgentJar = dst.Agent.AgentJar
+	}
+	if dst.Source.Agent.JavaHome == "" {
+		dst.Source.Agent.JavaHome = dst.Agent.JavaHome
+	}
+	if dst.Target.Agent.AgentJar == "" {
+		dst.Target.Agent.AgentJar = dst.Agent.AgentJar
+	}
+	if dst.Target.Agent.JavaHome == "" {
+		dst.Target.Agent.JavaHome = dst.Agent.JavaHome
+	}
+	if base.AI != (config.AIConfig{}) {
+		dst.AI = base.AI
+	}
+	if len(base.Extensions) > 0 {
+		dst.Extensions = base.Extensions
+	}
+	if dst.Online.CDC.ChangelogPrefix == "" && base.Online.CDC.ChangelogPrefix != "" {
+		dst.Online = base.Online
+	}
+	// Preserve per-endpoint tuning (timeouts, pools, adapter)
+	if dst.Source.Type != "" {
+		if dst.Source.ConnectTimeout == "" {
+			dst.Source.ConnectTimeout = base.Source.ConnectTimeout
+		}
+		if dst.Source.QueryTimeout == "" {
+			dst.Source.QueryTimeout = base.Source.QueryTimeout
+		}
+		if dst.Source.Pool == (config.PoolConfig{}) {
+			dst.Source.Pool = base.Source.Pool
+		}
+	}
+	if dst.Target.Type != "" {
+		if dst.Target.ConnectTimeout == "" {
+			dst.Target.ConnectTimeout = base.Target.ConnectTimeout
+		}
+		if dst.Target.QueryTimeout == "" {
+			dst.Target.QueryTimeout = base.Target.QueryTimeout
+		}
+		if dst.Target.Pool == (config.PoolConfig{}) {
+			dst.Target.Pool = base.Target.Pool
+		}
+		if dst.Target.Adapter == "" {
+			dst.Target.Adapter = base.Target.Adapter
+		}
+	}
+	// Preserve advanced DDL rules
+	if len(base.DDL.TypeOverrides) > 0 && len(dst.DDL.TypeOverrides) == 0 {
+		dst.DDL.TypeOverrides = base.DDL.TypeOverrides
+	}
+	if len(base.DDL.ColumnTypes) > 0 && len(dst.DDL.ColumnTypes) == 0 {
+		dst.DDL.ColumnTypes = base.DDL.ColumnTypes
+	}
+	if base.DDL.NoQuoteIdentifiers {
+		dst.DDL.NoQuoteIdentifiers = true
+	}
+	if base.DDL.Partition.Migrate {
+		dst.DDL.Partition = base.DDL.Partition
+	}
+	if len(base.DDL.TableFilter.Exclude.Glob) > 0 || len(base.DDL.TableFilter.Exclude.Regex) > 0 ||
+		len(base.DDL.TableFilter.Exclude.Schemas) > 0 || len(base.DDL.TableFilter.Exclude.Tables) > 0 {
+		dst.DDL.TableFilter.Exclude = base.DDL.TableFilter.Exclude
+	}
+	// Preserve advanced Export settings (filters, columns, custom output_dir/format if form omitted)
+	if len(base.Export.Filters) > 0 && len(dst.Export.Filters) == 0 {
+		dst.Export.Filters = base.Export.Filters
+	}
+	if base.Export.FiltersCheck != "" && dst.Export.FiltersCheck == "" {
+		dst.Export.FiltersCheck = base.Export.FiltersCheck
+	}
+	if len(base.Export.Columns.Include) > 0 || len(base.Export.Columns.Rename) > 0 {
+		dst.Export.Columns = base.Export.Columns
+	}
+	if _, hasFmt := v["export_format"]; !hasFmt && base.Export.Format != "" {
+		dst.Export.Format = base.Export.Format
+	}
+	if _, hasMethod := v["export_batch_method"]; !hasMethod && base.Export.Batch.Method != "" {
+		dst.Export.Batch.Method = base.Export.Batch.Method
+	}
+	if base.Export.OutputDir != "" && (dst.Export.OutputDir == "" || dst.Export.OutputDir == "./output/data/") {
+		dst.Export.OutputDir = base.Export.OutputDir
+	}
+	// Preserve advanced Import settings when not explicitly overridden in form
+	if _, hasTrunc := v["truncate_before"]; !hasTrunc {
+		dst.Import.Target.TruncateBefore = base.Import.Target.TruncateBefore
+	}
+	if base.Import.Target.DisableConstraints {
+		dst.Import.Target.DisableConstraints = true
+	}
+	if base.Import.Target.DisableTriggers {
+		dst.Import.Target.DisableTriggers = true
+	}
+	if base.Import.Target.DropIndexes {
+		dst.Import.Target.DropIndexes = true
+	}
+	if base.Import.Batch.UseCopy {
+		dst.Import.Batch.UseCopy = true
+	}
+	if base.Import.Batch.ErrorPolicy != "" && base.Import.Batch.ErrorPolicy != "skip_row" {
+		dst.Import.Batch.ErrorPolicy = base.Import.Batch.ErrorPolicy
+	}
+}
+
+func parseBoolDefault(v map[string]string, key string, def bool) bool {
+	raw, ok := v[key]
+	if !ok || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "false", "0", "no", "off":
+		return false
+	case "true", "1", "yes", "on":
+		return true
+	default:
+		return def
 	}
 }
 
@@ -397,7 +625,17 @@ func setMetadataSource(cfg *config.Config, v map[string]string) {
 		cfg.Metadata = config.MetadataConfig{Type: "xlsx", XLSX: config.XLSXConfig{Path: v["xlsx_path"]}}
 	case "database":
 		cfg.Metadata = config.MetadataConfig{Type: "database"}
-		cfg.Source = config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: v["source_schema"], Channel: v["source_channel"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}}
+		cfg.Source = config.DBConfig{
+			Type:       v["source_type"],
+			DSN:        v["source_dsn"],
+			Schema:     v["source_schema"],
+			Channel:    v["source_channel"],
+			CompatMode: v["source_compat_mode"],
+			Agent:      config.AgentConfig{JarsDir: v["agent_jars_dir"]},
+		}
+		if v["agent_jars_dir"] != "" {
+			cfg.Agent.JarsDir = v["agent_jars_dir"]
+		}
 	}
 }
 
@@ -416,8 +654,8 @@ func buildMigrateCfg(v map[string]string) *config.Config {
 	cfg := &config.Config{
 		General: config.GeneralConfig{LogLevel: "info"},
 		Agent:   config.AgentConfig{JarsDir: v["agent_jars_dir"]},
-		Source:  config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: srcSchema, Channel: v["source_channel"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
-		Target:  config.DBConfig{Type: v["target_type"], DSN: v["target_dsn"], Schema: tgtSchema, Channel: v["target_channel"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
+		Source:  config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: srcSchema, Channel: v["source_channel"], CompatMode: v["source_compat_mode"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
+		Target:  config.DBConfig{Type: v["target_type"], DSN: v["target_dsn"], Schema: tgtSchema, Channel: v["target_channel"], CompatMode: v["target_compat_mode"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
 		DDL: config.DDLConfig{
 			TargetDialect:      v["target_type"],
 			IncludeIfNotExists: true,
@@ -425,13 +663,13 @@ func buildMigrateCfg(v map[string]string) *config.Config {
 		},
 		Export: config.ExportConfig{
 			CSV:      config.ExportCSVConfig{Delimiter: ",", Header: true, NullRepresentation: "\\N"},
-			Batch:    config.BatchConfig{PageSize: 5000},
+			Batch:    config.BatchConfig{Method: v["export_batch_method"], PageSize: 5000},
 			Parallel: config.ParallelConfig{Enabled: true, MaxWorkers: 4},
 			Tables:   config.TableListConfig{Include: splitTables(v["tables"])},
 		},
 		Import: config.ImportConfig{
 			CSV:    config.ImportCSVConfig{NullMarker: "\\N"},
-			Target: config.ImportTargetConfig{TruncateBefore: true},
+			Target: config.ImportTargetConfig{TruncateBefore: parseBoolDefault(v, "truncate_before", true)},
 			Batch:  config.ImportBatchConfig{CommitInterval: 1000, ErrorPolicy: "skip_row"},
 			// Web forms expose no FK toggle; without ordering, child tables
 			// (e.g. EMP) import before parents (DEPT) and rows are silently
@@ -513,6 +751,7 @@ func ExtractFormValues(cfg *config.Config) map[string]string {
 	v["source_dsn"] = cfg.Source.DSN
 	v["source_schema"] = cfg.Source.Schema
 	v["source_channel"] = cfg.Source.Channel
+	v["source_compat_mode"] = cfg.Source.CompatMode
 	v["target_type"] = cfg.Target.Type
 	if v["target_type"] == "" {
 		v["target_type"] = cfg.DDL.TargetDialect
@@ -520,7 +759,19 @@ func ExtractFormValues(cfg *config.Config) map[string]string {
 	v["target_dsn"] = cfg.Target.DSN
 	v["target_schema"] = cfg.Target.Schema
 	v["target_channel"] = cfg.Target.Channel
+	v["target_compat_mode"] = cfg.Target.CompatMode
 	v["agent_jars_dir"] = cfg.Agent.JarsDir
+	if cfg.Export.Format != "" {
+		v["export_format"] = cfg.Export.Format
+	}
+	if cfg.Export.Batch.Method != "" {
+		v["export_batch_method"] = cfg.Export.Batch.Method
+	}
+	if cfg.Import.Target.TruncateBefore {
+		v["truncate_before"] = "true"
+	} else if cfg.Import.Batch.CommitInterval > 0 || cfg.Import.SourceDir != "" || cfg.Target.Type != "" {
+		v["truncate_before"] = "false"
+	}
 	if len(cfg.Export.Tables.Include) > 0 {
 		v["tables"] = strings.Join(cfg.Export.Tables.Include, ",")
 	} else {
@@ -569,20 +820,25 @@ func buildSelectCfg(v map[string]string) *config.Config {
 }
 
 func buildExportCfg(v map[string]string) *config.Config {
+	format := strings.TrimSpace(v["export_format"])
+	if format == "" {
+		format = "csv"
+	}
 	return &config.Config{
 		General:  config.GeneralConfig{LogLevel: "info"},
+		Agent:    config.AgentConfig{JarsDir: v["agent_jars_dir"]},
 		Metadata: config.MetadataConfig{Type: "database"},
-		Source:   config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: v["source_schema"], Channel: v["source_channel"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
+		Source:   config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: v["source_schema"], Channel: v["source_channel"], CompatMode: v["source_compat_mode"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
 		Export: config.ExportConfig{
 			OutputDir: "./output/data/",
-			Format:    "csv",
+			Format:    format,
 			CSV: config.ExportCSVConfig{
 				Delimiter:          ",",
 				QuoteChar:          "\"",
 				Header:             true,
 				NullRepresentation: "\\N",
 			},
-			Batch:    config.BatchConfig{PageSize: 5000},
+			Batch:    config.BatchConfig{Method: v["export_batch_method"], PageSize: 5000},
 			Parallel: config.ParallelConfig{Enabled: true, MaxWorkers: 4},
 			Tables:   config.TableListConfig{Include: splitTables(v["tables"])},
 		},
@@ -593,8 +849,9 @@ func buildImportCfg(v map[string]string) *config.Config {
 	tgtSchema := v["target_schema"]
 	return &config.Config{
 		General:  config.GeneralConfig{LogLevel: "info"},
+		Agent:    config.AgentConfig{JarsDir: v["agent_jars_dir"]},
 		Metadata: config.MetadataConfig{Type: "csv"},
-		Target:   config.DBConfig{Type: v["target_type"], DSN: v["target_dsn"], Schema: tgtSchema, Channel: v["target_channel"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
+		Target:   config.DBConfig{Type: v["target_type"], DSN: v["target_dsn"], Schema: tgtSchema, Channel: v["target_channel"], CompatMode: v["target_compat_mode"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
 		DDL: config.DDLConfig{
 			TargetDialect:      v["target_type"],
 			IncludeIfNotExists: true,
@@ -604,7 +861,7 @@ func buildImportCfg(v map[string]string) *config.Config {
 			SourceDir: v["data_dir"],
 			Format:    "csv",
 			CSV:       config.ImportCSVConfig{NullMarker: "\\N"},
-			Target:    config.ImportTargetConfig{TruncateBefore: true},
+			Target:    config.ImportTargetConfig{TruncateBefore: parseBoolDefault(v, "truncate_before", true)},
 			Batch:     config.ImportBatchConfig{CommitInterval: 1000, ErrorPolicy: "skip_row"},
 			Parallel:  config.ParallelConfig{Enabled: true, MaxWorkers: 4, RespectForeignKeys: true},
 			DataTransforms: config.DataTransforms{
@@ -640,7 +897,8 @@ func buildInsertCfg(v map[string]string) *config.Config {
 func buildExportMetadataCfg(v map[string]string) *config.Config {
 	return &config.Config{
 		General:  config.GeneralConfig{LogLevel: "info"},
+		Agent:    config.AgentConfig{JarsDir: v["agent_jars_dir"]},
 		Metadata: config.MetadataConfig{Type: "database"},
-		Source:   config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: v["source_schema"], Channel: v["source_channel"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
+		Source:   config.DBConfig{Type: v["source_type"], DSN: v["source_dsn"], Schema: v["source_schema"], Channel: v["source_channel"], CompatMode: v["source_compat_mode"], Agent: config.AgentConfig{JarsDir: v["agent_jars_dir"]}},
 	}
 }

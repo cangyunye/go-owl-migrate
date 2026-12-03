@@ -8,10 +8,11 @@ import (
 
 	"github.com/cangyunye/owljdbc"
 
-	"github.com/cangyunye/go-owl-migrate/internal/owlagent"
-
 	"github.com/cangyunye/go-owl-migrate/internal/config"
 	"github.com/cangyunye/go-owl-migrate/internal/dbconn"
+	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor"
+	"github.com/cangyunye/go-owl-migrate/internal/owlagent"
+	"github.com/cangyunye/go-owl-migrate/internal/paths"
 )
 
 // handleGetCapabilities exposes deploy-time facts so the UI (and operators)
@@ -20,21 +21,47 @@ import (
 //   - agent_jar: whether owl-agent.jar is resolvable (it auto-downloads on
 //     the first agent-channel open; here it is a presence probe only);
 //   - types: per database type — native driver linked (or its build tag),
-//     agent catalog coverage, and driver jar presence.
+//     agent catalog coverage, driver class, jar globs, and driver jar presence.
 //
 // Pure probes: nothing is downloaded or executed here.
 func (s *Server) handleGetCapabilities(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	agentCfg := s.cfg.Agent
-	s.mu.RUnlock()
+	agentCfg := s.effectiveAgentConfig()
+	if qDir := r.URL.Query().Get("jars_dir"); qDir != "" {
+		agentCfg.JarsDir = qDir
+	}
 
 	dirs := owljdbc.JarSearchDirs(agentCfg.JarsDir)
+	caps := dbconn.TypeCapabilities(agentCfg.JarsDir)
+
+	// Enrich each capability with metadata profile provenance + supported objects.
+	type enrichedCap struct {
+		dbconn.TypeCapability
+		ProfileName      string   `json:"profile_name,omitempty"`
+		ProfileSource    string   `json:"profile_source,omitempty"`
+		DisplayName      string   `json:"display_name,omitempty"`
+		SupportedObjects []string `json:"supported_objects,omitempty"`
+	}
+	enriched := make([]enrichedCap, 0, len(caps))
+	for _, c := range caps {
+		ec := enrichedCap{TypeCapability: c}
+		if p, err := extractor.ResolveProfile(c.Type); err == nil && p != nil {
+			ec.ProfileName = p.Name
+			ec.ProfileSource = p.Source
+			ec.DisplayName = p.DisplayName
+		}
+		objSet := extractor.Capabilities(c.Type)
+		for obj := range objSet {
+			ec.SupportedObjects = append(ec.SupportedObjects, string(obj))
+		}
+		enriched = append(enriched, ec)
+	}
 
 	resp := map[string]any{
-		"agent_jars_dir": agentCfg.JarsDir,
-		"java":           javaStatus(agentCfg.JavaHome),
-		"agent_jar":      agentJarStatus(dirs, agentCfg.AgentJar),
-		"types":          dbconn.TypeCapabilities(agentCfg.JarsDir),
+		"agent_jars_dir":   agentCfg.JarsDir,
+		"default_jars_dir": paths.JarsDir(),
+		"java":             javaStatus(agentCfg.JavaHome),
+		"agent_jar":        agentJarStatus(dirs, agentCfg.AgentJar),
+		"types":            enriched,
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -53,8 +80,6 @@ func javaStatus(javaHome string) map[string]any {
 	return map[string]any{"found": false, "java_home": javaHome}
 }
 
-// exec.LookPath 由标准库提供，直接使用。
-
 func agentJarStatus(dirs []string, configured string) map[string]any {
 	if configured != "" {
 		if _, err := os.Stat(configured); err == nil {
@@ -67,13 +92,10 @@ func agentJarStatus(dirs []string, configured string) map[string]any {
 		return map[string]any{"found": true, "path": jar}
 	}
 	return map[string]any{"found": false, "download_url": owlagent.AgentJarURL(),
-		"hint": "缺失时首次 agent 连接会自动下载（3 次重试）；离线环境请手动下载后放到 jars 目录，或用 " + owlagent.AgentJarURLEnv + " 指向内网镜像"}
+		"hint": "缺失时首次 agent 连接会自动下载（3 次重试）；离线环境可在「驱动与方案」页面上传 owl-agent.jar 或用 " + owlagent.AgentJarURLEnv + " 指向内网镜像"}
 }
 
-// globalAgent 返回当前加载配置的全局 agent 段，供 conn/test 这类独立连接
-// 作为 jars_dir/agent_jar/java_home 的缺省（与 config.Load 的折叠语义一致）。
+// globalAgent 返回当前生效的全局 agent 段（当前配置优先，缺省回退 ~/.owl/migrate/agent.yaml）。
 func (s *Server) globalAgent() config.AgentConfig {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.cfg.Agent
+	return s.effectiveAgentConfig()
 }

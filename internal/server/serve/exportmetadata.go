@@ -9,10 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cangyunye/owljdbc"
+
 	"github.com/cangyunye/go-owl-migrate/internal/config"
 	"github.com/cangyunye/go-owl-migrate/internal/dbconn"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
 	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor"
+	"github.com/cangyunye/go-owl-migrate/internal/owlagent"
 	"github.com/cangyunye/go-owl-migrate/internal/paths"
 	"github.com/cangyunye/go-owl-migrate/internal/service"
 )
@@ -37,7 +40,7 @@ func (s *Server) handleExportMetadata(w http.ResponseWriter, r *http.Request) {
 		src = cfg.Source
 	}
 	metaSrc := src
-	if resolved, refSchema, err := s.resolveDSNRef(src.DSN); err != nil {
+	if resolved, refSchema, refCh, refCompat, refJarsDir, err := s.resolveDSNRefFull(src.DSN); err != nil {
 		writeError(w, http.StatusBadRequest, "data source: "+err.Error())
 		return
 	} else {
@@ -45,6 +48,32 @@ func (s *Server) handleExportMetadata(w http.ResponseWriter, r *http.Request) {
 		if src.Schema == "" {
 			src.Schema = refSchema
 		}
+		if src.Channel == "" {
+			src.Channel = refCh
+		}
+		if src.CompatMode == "" {
+			src.CompatMode = refCompat
+		}
+		if src.Agent.JarsDir == "" && refJarsDir != "" {
+			src.Agent.JarsDir = refJarsDir
+		}
+	}
+	if src.Channel == "" {
+		if cfg.Source.Channel != "" {
+			src.Channel = cfg.Source.Channel
+		} else {
+			src.Channel = dbconn.ChannelAuto
+		}
+	}
+	effAgent := s.effectiveAgentConfig()
+	if src.Agent.JarsDir == "" {
+		src.Agent.JarsDir = effAgent.JarsDir
+	}
+	if src.Agent.AgentJar == "" {
+		src.Agent.AgentJar = effAgent.AgentJar
+	}
+	if src.Agent.JavaHome == "" {
+		src.Agent.JavaHome = effAgent.JavaHome
 	}
 	if src.DSN == "" {
 		writeError(w, http.StatusBadRequest, "source.dsn is required for metadata export")
@@ -91,6 +120,18 @@ func (s *Server) handleExportMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ch, err := dbconn.ResolveChannel(src)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if ch == dbconn.ChannelAgent {
+		if _, err := owlagent.EnsureAgentJar(owljdbc.JarSearchDirs(src.Agent.JarsDir), src.Agent.AgentJar); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
 	db, err := service.OpenDB(src)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "connect to source: "+err.Error())
@@ -105,7 +146,20 @@ func (s *Server) handleExportMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sm, err := extractor.Extract(db, dbconn.MetadataSourceType(src), targetSchema)
+	// Only extract the requested object types when explicitly specified (always
+	// include tables when attached objects like columns/pk/indexes/fk/triggers are asked).
+	extractObjs := md.ObjectSet{}
+	if len(objects) > 0 {
+		for o := range objects {
+			extractObjs[o] = true
+			if md.IsAttached(o) {
+				extractObjs["tables"] = true
+			}
+		}
+	}
+	sm, err := extractor.ExtractWithOptions(context.Background(), db, dbconn.MetadataSourceType(src), targetSchema, extractor.ExtractOptions{
+		Objects: extractObjs,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "extract metadata: "+err.Error())
 		return

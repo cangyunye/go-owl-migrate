@@ -23,14 +23,17 @@ func (s *Server) handleListDataSources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]map[string]any, 0, len(list))
-	for _, info := range list {
-		item := map[string]any{
-			"name":    info.Name,
-			"type":    info.Type,
-			"schema":  info.Schema,
-			"remark":  info.Remark,
-			"updated": info.Updated,
-		}
+		for _, info := range list {
+			item := map[string]any{
+				"name":           info.Name,
+				"type":           info.Type,
+				"schema":         info.Schema,
+				"channel":        info.Channel,
+				"compat_mode":    info.CompatMode,
+				"agent_jars_dir": info.AgentJarsDir,
+				"remark":         info.Remark,
+				"updated":        info.Updated,
+			}
 		if rec, gerr := store.Get(info.Name); gerr == nil {
 			if dsn, derr := resolveDataSourceDSN(store, rec); derr == nil {
 				if f, ferr := dsnfields.Decompose(info.Type, dsn); ferr == nil {
@@ -68,15 +71,18 @@ func (s *Server) handleGetDataSource(w http.ResponseWriter, r *http.Request) {
 	fields, _ := dsnfields.Decompose(rec.Type, dsn)
 	passwordSet := fields.Password != ""
 	fields.Password = ""
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name":         rec.Name,
-		"type":         rec.Type,
-		"schema":       rec.Schema,
-		"remark":       rec.Remark,
-		"updated":      rec.Updated,
-		"password_set": passwordSet,
-		"fields":       fields,
-	})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name":           rec.Name,
+			"type":           rec.Type,
+			"schema":         rec.Schema,
+			"channel":        rec.Channel,
+			"compat_mode":    rec.CompatMode,
+			"agent_jars_dir": rec.AgentJarsDir,
+			"remark":         rec.Remark,
+			"updated":        rec.Updated,
+			"password_set":   passwordSet,
+			"fields":         fields,
+		})
 }
 
 // resolveDataSourceDSN decrypts a record's DSN, tolerating a nil vault.
@@ -111,14 +117,17 @@ func (s *Server) handleUpdateDataSource(w http.ResponseWriter, r *http.Request) 
 
 // dataSourceReq is the create/update request body. Either DSN (raw string) or
 // Fields (structured) may be supplied; the latter is built into a DSN.
-type dataSourceReq struct {
-	Name   string            `json:"name"`
-	Type   string            `json:"type"`
-	Schema string            `json:"schema"`
-	DSN    string            `json:"dsn"`
-	Remark string            `json:"remark"`
-	Fields *dsnfields.Fields `json:"fields"`
-}
+	type dataSourceReq struct {
+		Name         string            `json:"name"`
+		Type         string            `json:"type"`
+		Schema       string            `json:"schema"`
+		DSN          string            `json:"dsn"`
+		Channel      string            `json:"channel"`
+		CompatMode   string            `json:"compat_mode"`
+		AgentJarsDir string            `json:"agent_jars_dir"`
+		Remark       string            `json:"remark"`
+		Fields       *dsnfields.Fields `json:"fields"`
+	}
 
 func (s *Server) saveDataSource(w http.ResponseWriter, req dataSourceReq, urlName string) {
 	store, err := s.dsStore()
@@ -149,22 +158,34 @@ func (s *Server) saveDataSource(w http.ResponseWriter, req dataSourceReq, urlNam
 		dsn = built
 	}
 
-	if err := store.Put(name, req.Type, req.Schema, dsn, req.Remark); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	info, err := store.Get(name)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "read data source: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, datasource.Info{
-		Name:    info.Name,
-		Type:    info.Type,
-		Schema:  info.Schema,
-		Remark:  info.Remark,
-		Updated: info.Updated,
-	})
+		if err := store.PutRecord(datasource.Record{
+			Name:         name,
+			Type:         req.Type,
+			Schema:       req.Schema,
+			DSN:          dsn,
+			Channel:      req.Channel,
+			CompatMode:   req.CompatMode,
+			AgentJarsDir: req.AgentJarsDir,
+			Remark:       req.Remark,
+		}); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		info, err := store.Get(name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "read data source: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, datasource.Info{
+			Name:         info.Name,
+			Type:         info.Type,
+			Schema:       info.Schema,
+			Channel:      info.Channel,
+			CompatMode:   info.CompatMode,
+			AgentJarsDir: info.AgentJarsDir,
+			Remark:       info.Remark,
+			Updated:      info.Updated,
+		})
 }
 
 // handleDeleteDataSource removes a profile.
@@ -197,11 +218,14 @@ func (s *Server) handlePickDataSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "data source not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name":   rec.Name,
-		"type":   rec.Type,
-		"schema": rec.Schema,
-		"remark": rec.Remark,
-		"ref":    datasource.Ref(rec.Name),
-	})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name":           rec.Name,
+			"type":           rec.Type,
+			"schema":         rec.Schema,
+			"channel":        rec.Channel,
+			"compat_mode":    rec.CompatMode,
+			"agent_jars_dir": rec.AgentJarsDir,
+			"remark":         rec.Remark,
+			"ref":            datasource.Ref(rec.Name),
+		})
 }

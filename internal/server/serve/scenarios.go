@@ -50,7 +50,11 @@ func (s *Server) handleBuildScenarioConfig(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	cfg, err := service.BuildScenarioConfig(name, req.Values)
+	s.mu.RLock()
+	baseCfg := s.cfg
+	s.mu.RUnlock()
+
+	cfg, err := service.MergeScenarioConfig(baseCfg, name, req.Values)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -146,23 +150,32 @@ func (s *Server) resolveDSRefs(w http.ResponseWriter, cfg *config.Config, values
 	}
 	resolved := map[string]bool{}
 	for _, field := range []struct {
-		key    string
-		setDSN func(string)
+		key string
+		db  *config.DBConfig
 	}{
-		{"source_dsn", func(d string) { cfg.Source.DSN = d }},
-		{"target_dsn", func(d string) { cfg.Target.DSN = d }},
+		{"source_dsn", &cfg.Source},
+		{"target_dsn", &cfg.Target},
 	} {
 		val := values[field.key]
 		if !datasource.IsRef(val) {
 			continue
 		}
 		name := datasource.RefName(val)
-		_, _, dsn, err := store.Resolve(name)
+		rec, err := store.ResolveRecord(name)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "data source "+name+": "+err.Error())
 			return nil
 		}
-		field.setDSN(dsn)
+		field.db.DSN = rec.DSN
+		if field.db.Channel == "" && rec.Channel != "" {
+			field.db.Channel = rec.Channel
+		}
+		if field.db.CompatMode == "" && rec.CompatMode != "" {
+			field.db.CompatMode = rec.CompatMode
+		}
+		if field.db.Agent.JarsDir == "" && rec.AgentJarsDir != "" {
+			field.db.Agent.JarsDir = rec.AgentJarsDir
+		}
 		resolved[field.key] = true
 	}
 	return resolved

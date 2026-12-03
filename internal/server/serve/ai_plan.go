@@ -66,12 +66,12 @@ func (s *Server) handleAIPlan(w http.ResponseWriter, r *http.Request) {
 	key, _ := s.aiKeyMaterial()
 	if key == "" {
 		writeError(w, http.StatusServiceUnavailable,
-			"AI 未配置：到配置页「AI 供应商」保存 Key，或设置环境变量 "+a.APIKeyEnv)
+			"AI 未配置：点击 AI 助手页右上角「AI 供应商设置」保存 Key，或设置环境变量 "+a.APIKeyEnv)
 		return
 	}
 	if a.Model == "" {
 		writeError(w, http.StatusBadRequest,
-			"模型未设置：到配置页「AI 供应商」探测或手填模型")
+			"模型未设置：点击 AI 助手页右上角「AI 供应商设置」探测或手填模型")
 		return
 	}
 	store, err := s.aiSessions()
@@ -442,8 +442,7 @@ func (s *Server) agentPrerequisiteWarnings(cfg *config.Config) []string {
 				owlagent.AgentJarURLEnv+" 指向内网镜像或手动放置")
 		}
 		if _, ok := owljdbc.FindProfileJars(dbconn.AgentProfileType(strings.ToLower(strings.TrimSpace(side.db.Type))), dirs); !ok {
-			out = append(out, label+" 缺少 JDBC 驱动 jar：放入 "+agentCfg.JarsDir+"（或工作目录），"+
-				"或 bash owljdbc/scripts/fetch-jars.sh 下载常用驱动")
+			out = append(out, label+" 缺少 JDBC 驱动 jar：请前往「驱动与方案」(#/drivers) 页面上传对应 .jar 文件，或手动放入 "+agentCfg.JarsDir)
 		}
 	}
 	return out

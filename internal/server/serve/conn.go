@@ -157,6 +157,7 @@ func (s *Server) resolveDSNRef(dsn string) (resolved, schema string, err error) 
 
 // handleTestConn attempts to open and ping a database connection from the
 // submitted DSN, returning whether it is reachable. Used by the config page's
+// handleTestConn tests database connectivity and lists available schemas for the
 // "test connection" button.
 func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -164,7 +165,9 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 		DSN            string `json:"dsn"`
 		Schema         string `json:"schema"`
 		ConnectTimeout string `json:"connect_timeout"`
-		Channel        string `json:"channel"` // native(默认) | agent | auto
+		Channel        string `json:"channel"`        // auto | native | agent
+		CompatMode     string `json:"compat_mode"`    // mysql | oracle
+		AgentJarsDir   string `json:"agent_jars_dir"` // optional unsaved form override
 	}
 	if !decodeJSON(w, r, &req, maxBodyBytes) {
 		return
@@ -173,7 +176,7 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "type and dsn are required")
 		return
 	}
-	dsn, refSchema, err := s.resolveDSNRef(req.DSN)
+	dsn, refSchema, refCh, refCompat, refJarsDir, err := s.resolveDSNRefFull(req.DSN)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "data source: "+err.Error())
 		return
@@ -181,16 +184,29 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 	if req.Schema == "" {
 		req.Schema = refSchema
 	}
+	if req.Channel == "" {
+		req.Channel = refCh
+	}
+	if req.CompatMode == "" {
+		req.CompatMode = refCompat
+	}
+	agentCfg := s.globalAgent()
+	if strings.TrimSpace(req.AgentJarsDir) != "" {
+		agentCfg.JarsDir = strings.TrimSpace(req.AgentJarsDir)
+	} else if refJarsDir != "" {
+		agentCfg.JarsDir = refJarsDir
+	}
 
-	// 通道决策与 CLI 同源（dbconn.ResolveChannel）：agent/auto 时先用全局
-	// agent 段（当前配置的 jars_dir/agent_jar/java_home）作为缺省。
+	// 通道决策与 CLI 同源（dbconn.ResolveChannel）：agent/auto 时使用全局
+	// agent 段 + 表单/数据源覆盖的 jars_dir。
 	cfg := config.DBConfig{
 		Type:           req.Type,
 		DSN:            dsn,
 		Schema:         req.Schema,
 		ConnectTimeout: req.ConnectTimeout,
 		Channel:        req.Channel,
-		Agent:          s.globalAgent(),
+		CompatMode:     req.CompatMode,
+		Agent:          agentCfg,
 	}
 	ch, err := dbconn.ResolveChannel(cfg)
 	if err != nil {
@@ -214,7 +230,12 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 
 	db, err := service.OpenDB(cfg)
 	if err != nil {
-		writeError(w, http.StatusOK, "connect failed: "+err.Error())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               false,
+			"error":            "connect failed: " + err.Error(),
+			"resolved_channel": ch,
+			"hint":             connErrorHint(req.Type, ch, err),
+		})
 		return
 	}
 	defer db.Close()
@@ -224,7 +245,12 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	if err := db.PingContext(ctx); err != nil {
-		writeError(w, http.StatusOK, "ping failed: "+err.Error())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               false,
+			"error":            "ping failed: " + err.Error(),
+			"resolved_channel": ch,
+			"hint":             connErrorHint(req.Type, ch, err),
+		})
 		return
 	}
 
@@ -233,8 +259,45 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 	schemas, _ := extractor.ListSchemas(db, req.Type)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"latency": time.Since(start).Milliseconds(),
-		"schemas": schemas,
+		"ok":               true,
+		"resolved_channel": ch,
+		"latency":          time.Since(start).Milliseconds(),
+		"schemas":          schemas,
 	})
+}
+
+func (s *Server) resolveDSNRefFull(raw string) (dsn, schema, channel, compatMode, agentJarsDir string, err error) {
+	if !datasource.IsRef(raw) {
+		return raw, "", "", "", "", nil
+	}
+	store, err := s.dsStore()
+	if err != nil {
+		return "", "", "", "", "", err
+	}
+	rec, err := store.ResolveRecord(datasource.RefName(raw))
+	if err != nil {
+		return "", "", "", "", "", err
+	}
+	return rec.DSN, rec.Schema, rec.Channel, rec.CompatMode, rec.AgentJarsDir, nil
+}
+
+func connErrorHint(dbType, channel string, err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "no jar matching"):
+		return "缺少对应 JDBC 驱动 JAR：请前往「驱动与方案」(#/drivers) 页面上传该数据库的 .jar 文件，并确认文件命名符合预期 glob。"
+	case strings.Contains(msg, "rebuild with -tags") || strings.Contains(msg, "unsupported database type"):
+		return "当前二进制未编译该库的 native 驱动：请将「连接通道」切为 auto 或 agent，并前往「驱动与方案」(#/drivers) 上传 JDBC 驱动 JAR。"
+	case strings.Contains(msg, "java") && (strings.Contains(msg, "not found") || strings.Contains(msg, "executable")):
+		return "未检测到 Java 运行环境（JRE）：请在服务器安装 JDK/JRE 8+，或在「驱动与方案」设置 java_home。"
+	case strings.Contains(msg, "1235") || strings.Contains(msg, "tenant") || strings.Contains(dbType, "oceanbase") && strings.Contains(msg, "access denied"):
+		return "OceanBase 连接需在用户名中携带租户（如 root@tenant 或 sys@tenant#cluster），且确认直连端口(2881)或代理端口(2883)及 compat_mode。"
+	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "timeout") || strings.Contains(msg, "i/o timeout"):
+		return "网络或端口不可达：请检查主机地址、端口、防火墙 ACL 及数据库监听状态。"
+	default:
+		if channel == dbconn.ChannelAgent {
+			return "当前通过 Agent (JDBC) 连接：如为自定义库或 GoldenDB，可在「驱动与方案」(#/drivers) 核对 driver_class、url_template 与元数据查询 YAML。"
+		}
+		return "请核对主机/端口、库名或服务名、账号密码；如使用 GoldenDB/达梦/金仓等国产库，建议尝试切换通道为 auto/agent 并检查驱动 JAR。"
+	}
 }

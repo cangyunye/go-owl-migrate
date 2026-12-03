@@ -22,6 +22,7 @@ import (
 	"github.com/cangyunye/go-owl-migrate/internal/dscrypto"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
 	"github.com/cangyunye/go-owl-migrate/internal/paths"
+	profilestore "github.com/cangyunye/go-owl-migrate/internal/profile"
 	"github.com/cangyunye/go-owl-migrate/internal/service"
 )
 
@@ -95,6 +96,10 @@ func (s *Server) aiSessions() (*ai.SessionStore, error) {
 }
 
 func NewServer(cfg Config) *Server {
+	// Sync persistent user metadata/JDBC profiles (~/.owl/migrate/profiles/*.yaml)
+	// before loading the active config so custom DB types are registered immediately.
+	_ = profilestore.SyncGlobal()
+
 	s := &Server{
 		store:          cfg.Store,
 		masterURL:      cfg.MasterURL,
@@ -165,6 +170,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/artifacts/download", s.handleStandaloneArtifactDownload)
 	mux.HandleFunc("GET /api/v1/dialects", s.handleGetDialects)
 	mux.HandleFunc("GET /api/v1/capabilities", s.handleGetCapabilities)
+	mux.HandleFunc("GET /api/v1/agent/settings", s.handleGetAgentSettings)
+	mux.HandleFunc("PUT /api/v1/agent/settings", s.handlePutAgentSettings)
+	mux.HandleFunc("POST /api/v1/agent/ensure-jar", s.handleEnsureAgentJar)
+	mux.HandleFunc("GET /api/v1/agent/jars", s.handleListAgentJars)
+	mux.HandleFunc("POST /api/v1/agent/jars", s.handleUploadAgentJar)
+	mux.HandleFunc("DELETE /api/v1/agent/jars/{filename}", s.handleDeleteAgentJar)
+	mux.HandleFunc("GET /api/v1/profiles", s.handleListProfiles)
+	mux.HandleFunc("GET /api/v1/profiles/ir-schema", s.handleGetProfileIRSchema)
+	mux.HandleFunc("GET /api/v1/profiles/{name}", s.handleGetProfile)
+	mux.HandleFunc("PUT /api/v1/profiles/{name}", s.handlePutProfile)
+	mux.HandleFunc("DELETE /api/v1/profiles/{name}", s.handleDeleteProfile)
+	mux.HandleFunc("POST /api/v1/profiles/{name}/dry-run", s.handleDryRunProfile)
 	mux.HandleFunc("GET /api/v1/ai/status", s.handleAIStatus)
 	mux.HandleFunc("GET /api/v1/ai/provider", s.handleAIProvider)
 	mux.HandleFunc("PUT /api/v1/ai/provider", s.handleAIUpdateProvider)
@@ -402,7 +419,7 @@ func (s *Server) handleMetadataLoad(w http.ResponseWriter, r *http.Request) {
 			req.Source = cfg.Source
 		}
 	}
-	if resolved, refSchema, err := s.resolveDSNRef(req.Source.DSN); err != nil {
+	if resolved, refSchema, refCh, refCompat, refJarsDir, err := s.resolveDSNRefFull(req.Source.DSN); err != nil {
 		writeError(w, http.StatusBadRequest, "data source: "+err.Error())
 		return
 	} else {
@@ -410,11 +427,42 @@ func (s *Server) handleMetadataLoad(w http.ResponseWriter, r *http.Request) {
 		if req.Source.Schema == "" {
 			req.Source.Schema = refSchema
 		}
+		if req.Source.Channel == "" {
+			req.Source.Channel = refCh
+		}
+		if req.Source.CompatMode == "" {
+			req.Source.CompatMode = refCompat
+		}
+		if req.Source.Agent.JarsDir == "" && refJarsDir != "" {
+			req.Source.Agent.JarsDir = refJarsDir
+		}
+	}
+	// Inherit channel and global agent settings when omitted by the form.
+	s.mu.RLock()
+	activeSrcCh := s.cfg.Source.Channel
+	s.mu.RUnlock()
+	if req.Source.Channel == "" {
+		if activeSrcCh != "" {
+			req.Source.Channel = activeSrcCh
+		} else if req.Metadata.Type == "database" {
+			req.Source.Channel = "auto"
+		}
+	}
+	effAgent := s.effectiveAgentConfig()
+	if req.Source.Agent.JarsDir == "" {
+		req.Source.Agent.JarsDir = effAgent.JarsDir
+	}
+	if req.Source.Agent.AgentJar == "" {
+		req.Source.Agent.AgentJar = effAgent.AgentJar
+	}
+	if req.Source.Agent.JavaHome == "" {
+		req.Source.Agent.JavaHome = effAgent.JavaHome
 	}
 
 	cfg := &config.Config{
 		Metadata: req.Metadata,
 		Source:   req.Source,
+		Agent:    effAgent,
 	}
 
 	sm, err := service.LoadMetadata(cfg)
