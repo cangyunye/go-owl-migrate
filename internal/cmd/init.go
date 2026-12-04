@@ -1206,7 +1206,9 @@ func writeConfig(cfg *config.Config, outputPath string, nextCmds ...string) erro
 	// The header (next-command hints) rides on top of the annotated YAML —
 	// it must actually reach the file (it was silently dropped before).
 	content := append([]byte(header), buf...)
-	if err := os.WriteFile(outputPath, content, 0644); err != nil {
+	// The generated config embeds the source/target DSNs (often with real
+	// passwords) — write it owner-only.
+	if err := os.WriteFile(outputPath, content, 0600); err != nil {
 		return fmt.Errorf("write config to %q: %w", outputPath, err)
 	}
 

@@ -1,13 +1,16 @@
 package serve
 
 import (
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,10 +31,10 @@ import (
 
 type Config struct {
 	Store      *service.JobStore
-	MasterURL      string
-	ConfigPath     string
-	TempDir        string
-	ConfigDir      string
+	MasterURL  string
+	ConfigPath string
+	TempDir    string
+	ConfigDir  string
 	// AISessionsDir is where the optional AI session database lives
 	// (~/.owl/migrate/ai/sessions). Empty defaults to paths.AISessionsDir.
 	AISessionsDir string
@@ -40,6 +43,11 @@ type Config struct {
 	// (~/.owl/migrate/datasources). Empty defaults to paths.DataSourcesDir.
 	DataSourcesDir string
 	Token          string
+	// BindHost is the interface the serve command binds ("" = all). When it is
+	// a loopback address the API additionally checks the Host header, which is
+	// what makes DNS-rebinding attacks against the default unauthenticated
+	// loopback server fail.
+	BindHost string
 }
 
 type Server struct {
@@ -75,6 +83,17 @@ type Server struct {
 	aiOnce  sync.Once
 	aiErr   error
 	aiStore *ai.SessionStore
+
+	// loopbackOnly records that the serve command bound a loopback interface;
+	// the Host guard is active only in that mode (see hostGuard).
+	loopbackOnly bool
+
+	// aiKeyCache memoizes the decrypted vault key (non-nil = loaded; the
+	// pointed value may be "" for no key). aiVaultKey is on the hot path of
+	// every /ai/* request — re-reading and AES-decrypting api_key.json per
+	// request is pure waste. Invalidated by the /ai/key write endpoints.
+	aiKeyMu    sync.Mutex
+	aiKeyCache *string
 }
 
 // aiSessions lazily opens the AI conversation-session store. The AI layer is
@@ -109,6 +128,7 @@ func NewServer(cfg Config) *Server {
 		dataSourcesDir: cfg.DataSourcesDir,
 		aiSessionsDir:  cfg.AISessionsDir,
 		token:          cfg.Token,
+		loopbackOnly:   isLoopbackBindHost(cfg.BindHost),
 		cfg:            &config.Config{},
 	}
 	// Restore the last active config so it survives a server restart.
@@ -248,31 +268,108 @@ func (s *Server) Handler() http.Handler {
 	s.registerPages(mux)
 	s.registerDocs(mux)
 
+	var h http.Handler = mux
+	// Cross-site browser writes are rejected (Sec-Fetch-Site / Origin-vs-Host
+	// comparison); safe methods pass, as do non-browser requests that carry
+	// neither header (the CLI, curl scripts). The SPA is same-origin by
+	// construction, so normal UI usage is unaffected.
+	csrf := http.NewCrossOriginProtection()
+	h = csrf.Handler(h)
 	if s.token != "" {
-		return withAuth(mux, s.token)
+		h = withAuth(h, s.token)
 	}
-	return mux
+	if s.loopbackOnly {
+		h = s.hostGuard(h)
+	}
+	return h
 }
 
+// isLoopbackBindHost reports whether host binds only a loopback interface
+// (the serve default). Wildcard or remote binds rely on the token instead —
+// users then legitimately reach the API by arbitrary host names.
+func isLoopbackBindHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.Trim(h, "[]")
+	switch h {
+	case "", "0.0.0.0", "::":
+		// Empty / wildcard binds reach the API by arbitrary host names, so the
+		// Host guard cannot apply (token mode covers them instead).
+		return false
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return strings.HasPrefix(h, "127.")
+}
+
+// hostGuard rejects API requests whose Host header is not a loopback name.
+// Against the default unauthenticated loopback server, a DNS-rebinding page
+// (attacker host resolving to 127.0.0.1) would otherwise pass the CSRF
+// same-origin check — the rebinding browser believes it is on its own origin
+// — while still presenting the attacker's hostname in Host.
+func (s *Server) hostGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			h := r.Host
+			if hp, _, err := net.SplitHostPort(h); err == nil {
+				h = hp
+			}
+			h = strings.ToLower(strings.Trim(h, "[]"))
+			switch h {
+			case "localhost", "127.0.0.1", "::1":
+			default:
+				writeError(w, http.StatusForbidden, "host header not allowed on a loopback-bound server")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mutateConfigAtomically replaces the active config with a modified copy
+// under the write lock. In-place field writes raced with the read-side
+// pattern (RLock → copy pointer → unlock → read fields): the pointer is
+// shared, so a reader could observe a half-updated snapshot. Copy-on-write
+// makes every handed-out pointer immutable. Only value-field mutations fit;
+// callers changing maps/slices must build a fresh config themselves.
+func (s *Server) mutateConfigAtomically(mut func(c *config.Config)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := *s.cfg
+	mut(&cp)
+	s.cfg = &cp
+}
+
+// wsAPIPath matches exactly the one WebSocket route that must skip the
+// Authorization header check. A generic HasSuffix(p, "/ws") used to exempt
+// every path ending in /ws — including GET/PUT/DELETE /api/v1/profiles/ws and
+// DELETE /api/v1/ai/session/ws — which let unauthenticated clients hit those
+// routes with resource name "ws".
+var wsAPIPath = regexp.MustCompile(`^/api/v1/jobs/[^/]+/ws$`)
+
 // withAuth enforces a Bearer token on every /api/v1/* route except health,
-// so the admin UI cannot be hit by unauthenticated clients. WebSocket routes
-// (paths ending in /ws) are exempt from the header check because browsers
-// cannot set an Authorization header on a WebSocket handshake; instead they
-// authenticate via the ?token= query param inside handleWebSocket. Static
-// assets, the SPA shell, and docs pages are exempt (they are served for the
-// browser that must first present the token).
+// so the admin UI cannot be hit by unauthenticated clients. Only the exact
+// WebSocket route is exempt from the header check (browsers cannot set an
+// Authorization header on a WebSocket handshake; it authenticates via the
+// ?token= query param inside handleWebSocket). Static assets, the SPA shell,
+// and docs pages are exempt (they are served for the browser that must first
+// present the token).
 func withAuth(next http.Handler, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		isAPI := strings.HasPrefix(p, "/api/v1/")
-		isWS := strings.HasSuffix(p, "/ws")
+		isWS := r.Method == http.MethodGet && wsAPIPath.MatchString(p)
 		if isAPI && !isWS && p != "/api/v1/health" {
 			auth := r.Header.Get("Authorization")
+			ok := subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+token)) == 1
 			// Download routes also accept the token as a ?token= query param,
 			// mirroring the WebSocket handshake: the SPA's plain <a href>
-			// downloads cannot set an Authorization header.
-			qTokenOK := strings.HasSuffix(p, "/download") && r.URL.Query().Get("token") == token
-			if auth != "Bearer "+token && !qTokenOK {
+			// downloads cannot set an Authorization header. GET only — a write
+			// route (PUT/DELETE …/download) must never authenticate this way —
+			// and the comparison is constant-time.
+			if !ok && r.Method == http.MethodGet && strings.HasSuffix(p, "/download") {
+				ok = subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(token)) == 1
+			}
+			if !ok {
 				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
@@ -474,9 +571,11 @@ func (s *Server) handleMetadataLoad(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.schemaModel = sm
 	s.schemaSource = s.fingerprintOf(cfg)
-	s.cfg.Metadata = req.Metadata
-	s.cfg.Source = req.Source
 	s.mu.Unlock()
+	s.mutateConfigAtomically(func(c *config.Config) {
+		c.Metadata = req.Metadata
+		c.Source = req.Source
+	})
 
 	tables := sm.GetTables()
 	tableSummaries := make([]map[string]any, 0, len(tables))

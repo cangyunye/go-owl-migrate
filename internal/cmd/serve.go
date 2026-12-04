@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -127,9 +128,10 @@ No authentication is required — intended for local or trusted-network use.`,
 				ConfigDir:      configDir,
 				DataSourcesDir: paths.DataSourcesDir(),
 				Token:          token,
+				BindHost:       host,
 			})
 
-			serveAddr := fmt.Sprintf("%s:%d", host, port)
+			serveAddr := net.JoinHostPort(host, strconv.Itoa(port))
 			// Bind before printing the banner so the URL is live when shown.
 			ln, err := net.Listen("tcp", serveAddr)
 			if err != nil {

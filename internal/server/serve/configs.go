@@ -144,7 +144,7 @@ func (s *Server) handleUploadConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create config dir: "+err.Error())
 		return
 	}
-	if err := os.WriteFile(path, []byte(req.YAML), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(req.YAML), 0600); err != nil {
 		writeError(w, http.StatusInternalServerError, "save config: "+err.Error())
 		return
 	}
@@ -154,13 +154,15 @@ func (s *Server) handleUploadConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":     name,
 		"scenario": scenario,
-		"values":   values,
+		"values":   maskDSNValues(values),
 		"yaml":     req.YAML,
 	})
 }
 
 // handleLoadConfig makes a saved config the active one and returns its
-// scenario + form values for repopulation.
+// scenario + form values for repopulation. The stored YAML embeds the
+// resolved (plaintext) DSNs, so the response is masked — the browser keeps
+// only masked connection facts, same contract as /config/current.
 func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 	path, err := s.safeConfigPath(r.PathValue("name"))
 	if err != nil {
@@ -180,8 +182,8 @@ func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 	s.activateConfig(data)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"scenario": scenario,
-		"values":   values,
-		"yaml":     string(data),
+		"values":   maskDSNValues(values),
+		"yaml":     maskConfigYAML(string(data)),
 	})
 }
 
@@ -235,6 +237,6 @@ func (s *Server) activateConfig(data []byte) {
 	path := s.configPath
 	s.mu.Unlock()
 	if path != "" {
-		_ = os.WriteFile(path, data, 0644)
+		_ = os.WriteFile(path, data, 0600)
 	}
 }

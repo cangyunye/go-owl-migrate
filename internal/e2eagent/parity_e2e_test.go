@@ -37,13 +37,13 @@ import (
 	"testing"
 	"time"
 
-	agent "github.com/cangyunye/owljdbc"
 	"github.com/cangyunye/go-owl-migrate/internal/config"
 	"github.com/cangyunye/go-owl-migrate/internal/dbconn"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
 	"github.com/cangyunye/go-owl-migrate/internal/metadata/extractor"
 	"github.com/cangyunye/go-owl-migrate/internal/transfer/exporter"
 	"github.com/cangyunye/go-owl-migrate/internal/transfer/importer"
+	agent "github.com/cangyunye/owljdbc"
 )
 
 // parityExtractDBType is used for extractor.Extract on BOTH transports so the

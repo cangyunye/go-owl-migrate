@@ -11,9 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cangyunye/go-owl-migrate/internal/config"
+	"github.com/cangyunye/go-owl-migrate/internal/paths"
 	"github.com/cangyunye/go-owl-migrate/internal/service"
 )
 
@@ -448,4 +450,134 @@ func keysOf(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestJobFileDownloadRejectsInternalFiles: the single-file download endpoint
+// must only serve whitelisted artifact files directly inside the job dirs.
+// config.yaml (decrypted DSNs), migrate_progress.json, traversal names and
+// symlinks are all refused — previously ?name=config.yaml returned the full
+// plaintext job configuration.
+func TestJobFileDownloadRejectsInternalFiles(t *testing.T) {
+	ts, store, tempDir := newOutputRig(t)
+	jobID := "job-guard"
+	if err := store.CreateJob(jobID, "export", "{}"); err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	if err := store.UpdateJobStatus(jobID, "completed"); err != nil {
+		t.Fatalf("UpdateJobStatus: %v", err)
+	}
+	jobDir := filepath.Join(tempDir, jobID)
+	if err := os.MkdirAll(jobDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	secret := "source:\n  dsn: oracle://scott:RealSecret@db:1521/ORCL\n"
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(jobDir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.yaml", secret)
+	write("migrate_progress.json", "{}")
+	write("emp.csv", "id\n1\n")
+	if err := os.Symlink(filepath.Join(jobDir, "config.yaml"), filepath.Join(jobDir, "link.csv")); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		want int
+	}{
+		{"config.yaml", http.StatusNotFound},
+		{"../config.yaml", http.StatusNotFound},
+		{"%2e%2e%2fconfig.yaml", http.StatusNotFound},
+		{"migrate_progress.json", http.StatusNotFound},
+		{"link.csv", http.StatusNotFound}, // symlink must not be followed
+		{"emp.csv", http.StatusOK},
+	}
+	for _, tc := range cases {
+		resp, err := http.Get(ts.URL + "/api/v1/jobs/" + jobID + "/files/download?name=" + tc.name)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.name, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("name=%s status = %d, want %d", tc.name, resp.StatusCode, tc.want)
+		}
+		if strings.Contains(string(body), "RealSecret") {
+			t.Errorf("name=%s leaked job config secret", tc.name)
+		}
+	}
+}
+
+// TestStandaloneDownloadGuard: export.output_dir is client-settable, so the
+// standalone download root must refuse the managed OWL home (credential
+// stores) and refuse symlinked / non-whitelisted names.
+func TestStandaloneDownloadGuard(t *testing.T) {
+	tempDir := t.TempDir()
+	store, err := service.NewJobStore(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	srv := NewServer(Config{Store: store, TempDir: tempDir})
+
+	// Point the shared export dir at the OWL home: every download is refused.
+	srv.mu.Lock()
+	srv.cfg = &config.Config{}
+	srv.cfg.Export.OutputDir = paths.Home()
+	srv.mu.Unlock()
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	resp, err := http.Get(ts.URL + "/api/v1/artifacts/download?name=datasources%2Fx.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403 (managed home dir)", resp.StatusCode)
+	}
+
+	// A legitimate dir outside home: whitelisted files only, symlinks refused.
+	outDir := filepath.Join(tempDir, "out")
+	if err := os.MkdirAll(outDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "t.csv"), []byte("id\n1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(tempDir, "secret.yaml")
+	if err := os.WriteFile(secretPath, []byte("dsn: u:p@h/db\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretPath, filepath.Join(outDir, "evil.csv")); err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	srv.cfg.Export.OutputDir = outDir
+	srv.mu.Unlock()
+
+	for _, tc := range []struct {
+		qs   string
+		want int
+	}{
+		{"name=t.csv", http.StatusOK},
+		{"name=evil.csv", http.StatusNotFound}, // symlink refused
+		{"name=secret.yaml", http.StatusBadRequest},
+		{"name=..%2Fsecret.yaml", http.StatusBadRequest},
+	} {
+		resp, err := http.Get(ts.URL + "/api/v1/artifacts/download?" + tc.qs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s status = %d, want %d", tc.qs, resp.StatusCode, tc.want)
+		}
+		if strings.Contains(string(body), "u:p@h") {
+			t.Errorf("%s leaked secret content", tc.qs)
+		}
+	}
 }

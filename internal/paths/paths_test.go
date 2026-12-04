@@ -42,8 +42,8 @@ func TestHomeFallbackOnErr(t *testing.T) {
 	t.Cleanup(func() { homeDirFunc = orig })
 	t.Setenv(EnvHome, "")
 	got := Home()
-	if !strings.HasPrefix(got, "/tmp") {
-		t.Errorf("Home() = %q, want /tmp prefix", got)
+	if got != "" {
+		t.Errorf("Home() = %q, want empty (no shared /tmp fallback: credential stores must not land in a predictable world-readable dir)", got)
 	}
 }
 

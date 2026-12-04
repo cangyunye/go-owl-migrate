@@ -169,14 +169,15 @@ func TestAIModelsProbe(t *testing.T) {
 	srv := isolatedAIProviderServer(t)
 	vendor := aiModelsVendor(t, 200)
 
-	// 未设 key → 503 提示先保存
+	// 自定义 base_url + 无 key：存储 key 不中继到未配置端点 → 403
 	w := doJSON(t, srv, "POST", "/api/v1/ai/models", `{"base_url":"`+vendor.URL+`"}`)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("no-key probe = %d, want 503", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("no-key custom-base probe = %d, want 403", w.Code)
 	}
 	doJSON(t, srv, "POST", "/api/v1/ai/key", `{"key":"vk-1"}`)
 
-	w = doJSON(t, srv, "POST", "/api/v1/ai/models", `{"base_url":"`+vendor.URL+`"}`)
+	// 自定义 base_url + 显式 key → 放行（key 随请求来，去哪都行）
+	w = doJSON(t, srv, "POST", "/api/v1/ai/models", `{"base_url":"`+vendor.URL+`","key":"vk-1"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("probe: %d %s", w.Code, w.Body.String())
 	}
@@ -188,11 +189,15 @@ func TestAIModelsProbe(t *testing.T) {
 		t.Errorf("models = %v (want sorted deduped-ish [m-a m-b])", resp.Models)
 	}
 
-	// base_url 缺省时用当前配置
+	// base_url 保存后：vault key 可探测已配置端点（缺省或显式同值均可）
 	doJSON(t, srv, "PUT", "/api/v1/ai/provider", `{"base_url":"`+vendor.URL+`"}`)
 	w = doJSON(t, srv, "POST", "/api/v1/ai/models", `{}`)
 	if w.Code != http.StatusOK {
 		t.Errorf("default base_url probe = %d %s", w.Code, w.Body.String())
+	}
+	w = doJSON(t, srv, "POST", "/api/v1/ai/models", `{"base_url":"`+vendor.URL+`"}`)
+	if w.Code != http.StatusOK {
+		t.Errorf("saved base_url probe = %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -200,10 +205,10 @@ func TestAITestProbe(t *testing.T) {
 	srv := isolatedAIProviderServer(t)
 	doJSON(t, srv, "POST", "/api/v1/ai/key", `{"key":"vk-1"}`)
 
-	// 兼容端点：接受 response_format → ok
+	// 兼容端点：接受 response_format → ok（自定义端点 + 显式 key 随请求携带）
 	okVendor := fakeAIVendor(t, `{"ok":true}`)
 	w := doJSON(t, srv, "POST", "/api/v1/ai/test",
-		`{"base_url":"`+okVendor.URL+`","model":"m1"}`)
+		`{"base_url":"`+okVendor.URL+`","model":"m1","key":"vk-1"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("test: %d %s", w.Code, w.Body.String())
 	}
@@ -223,7 +228,7 @@ func TestAITestProbe(t *testing.T) {
 	}))
 	t.Cleanup(badVendor.Close)
 	w = doJSON(t, srv, "POST", "/api/v1/ai/test",
-		`{"base_url":"`+badVendor.URL+`","model":"m1"}`)
+		`{"base_url":"`+badVendor.URL+`","model":"m1","key":"vk-1"}`)
 	if !strings.Contains(w.Body.String(), "JSON 模式") {
 		t.Errorf("json-mode hint missing: %s", w.Body.String())
 	}
@@ -245,15 +250,47 @@ func TestAIModelsInputKeyPriority(t *testing.T) {
 	}))
 	t.Cleanup(vendor.Close)
 
-	// 不带 key（用 env 的 stale-key）→ 供应商 401 → 502 透出
+	// 自定义 base_url + 无 key → 403（存储 key 不中继，连 stale env key 也不行）
 	w := doJSON(t, srv, "POST", "/api/v1/ai/models", `{"base_url":"`+vendor.URL+`"}`)
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("stale env key probe = %d, want 502", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("stale env key probe = %d, want 403", w.Code)
 	}
 	// 带 input key → 成功
 	w = doJSON(t, srv, "POST", "/api/v1/ai/models",
 		`{"base_url":"`+vendor.URL+`","key":"fresh-key"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("input key probe = %d %s", w.Code, w.Body.String())
+	}
+
+	// 保存 base_url 后：存储 key 可用于已配置端点（stale env → 供应商 401 → 502 透出）
+	doJSON(t, srv, "PUT", "/api/v1/ai/provider", `{"base_url":"`+vendor.URL+`"}`)
+	w = doJSON(t, srv, "POST", "/api/v1/ai/models", `{}`)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("saved-base stale env key probe = %d, want 502", w.Code)
+	}
+}
+
+// TestAIModelsStoredKeyNeverRelayed: the exact attack surface — a stored
+// (vault) key with a base_url differing from the configured provider must be
+// refused before any outbound request, even without reading the response.
+func TestAIModelsStoredKeyNeverRelayed(t *testing.T) {
+	srv := isolatedAIProviderServer(t)
+	doJSON(t, srv, "POST", "/api/v1/ai/key", `{"key":"vk-secret"}`)
+
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The attacker's server must never see the stored key.
+		if r.Header.Get("Authorization") == "Bearer vk-secret" {
+			t.Errorf("stored key was relayed to attacker endpoint")
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"data":[{"id":"m"}]}`))
+	}))
+	t.Cleanup(evil.Close)
+
+	for _, ep := range []string{"/api/v1/ai/models", "/api/v1/ai/test"} {
+		w := doJSON(t, srv, "POST", ep, `{"base_url":"`+evil.URL+`","model":"m1"}`)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s relay attempt = %d, want 403", ep, w.Code)
+		}
 	}
 }

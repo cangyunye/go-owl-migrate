@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"archive/zip"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,14 @@ func (s *Server) effectiveAgentConfig() config.AgentConfig {
 	s.mu.RUnlock()
 
 	saved, _ := profilestore.LoadAgentSettings()
+	return s.effectiveAgentConfigWith(cfgAgent, saved)
+}
+
+// effectiveAgentConfigWith merges the in-config and persisted agent settings
+// (plus the default jars dir). Handlers that need both `saved` and `eff` use
+// this directly with a single LoadAgentSettings read instead of the two the
+// old effectiveAgentConfig + LoadAgentSettings pair cost per request.
+func (s *Server) effectiveAgentConfigWith(cfgAgent, saved config.AgentConfig) config.AgentConfig {
 	if cfgAgent.JarsDir == "" {
 		cfgAgent.JarsDir = saved.JarsDir
 	}
@@ -57,21 +66,58 @@ func (s *Server) effectiveAgentConfig() config.AgentConfig {
 }
 
 func (s *Server) handleGetAgentSettings(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	cfgAgent := s.cfg.Agent
+	s.mu.RUnlock()
 	saved, _ := profilestore.LoadAgentSettings()
-	eff := s.effectiveAgentConfig()
+	eff := s.effectiveAgentConfigWith(cfgAgent, saved)
 	dirs := owljdbc.JarSearchDirs(eff.JarsDir)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"jars_dir":           eff.JarsDir,
-		"agent_jar":          eff.AgentJar,
-		"java_home":          eff.JavaHome,
-		"saved":              saved,
-		"default_jars_dir":   paths.JarsDir(),
-		"search_dirs":        dirs,
-		"java":               javaStatus(eff.JavaHome),
-		"agent_jar_status":   agentJarStatus(dirs, eff.AgentJar),
-		"agent_jar_url":      owlagent.AgentJarURL(),
-		"agent_jar_url_env":  owlagent.AgentJarURLEnv,
+		"jars_dir":          eff.JarsDir,
+		"agent_jar":         eff.AgentJar,
+		"java_home":         eff.JavaHome,
+		"saved":             saved,
+		"default_jars_dir":  paths.JarsDir(),
+		"search_dirs":       dirs,
+		"java":              javaStatus(eff.JavaHome),
+		"agent_jar_status":  agentJarStatus(dirs, eff.AgentJar),
+		"agent_jar_url":     owlagent.AgentJarURL(),
+		"agent_jar_url_env": owlagent.AgentJarURLEnv,
 	})
+}
+
+// webJarsDirOK reports whether dir may be used as the target of Web-side JAR
+// management (upload / delete / ensure-jar / settings). jars_dir is
+// client-settable via PUT /agent/settings, so without this guard a client
+// could retarget uploads, deletes and the agent-jar download at arbitrary host
+// paths. The Web surface is restricted to the managed jars dir; custom
+// locations (intranet mirrors, NAS shares) stay available via the agent.yaml
+// config file for offline setups — the Web UI just won't write there.
+func webJarsDirOK(dir string) bool {
+	managedAbs, err := filepath.Abs(paths.JarsDir())
+	if err != nil {
+		return false
+	}
+	targetAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(managedAbs, targetAbs)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)))
+}
+
+// webAgentJarOK reports whether a configured agent_jar path may be used by the
+// Web-managed channel: it must live inside the managed jars dir, because it is
+// later handed to `java -jar` — a client-settable unrestricted path would let
+// the service execute whichever file the client points at.
+func webAgentJarOK(agentJar string) bool {
+	if strings.TrimSpace(agentJar) == "" {
+		return true
+	}
+	return webJarsDirOK(filepath.Dir(agentJar))
 }
 
 func (s *Server) handlePutAgentSettings(w http.ResponseWriter, r *http.Request) {
@@ -88,16 +134,29 @@ func (s *Server) handlePutAgentSettings(w http.ResponseWriter, r *http.Request) 
 		AgentJar: strings.TrimSpace(req.AgentJar),
 		JavaHome: strings.TrimSpace(req.JavaHome),
 	}
+	if next.JarsDir != "" && !webJarsDirOK(next.JarsDir) {
+		writeError(w, http.StatusForbidden,
+			"出于安全考虑，Web 界面只能管理默认驱动目录 "+paths.JarsDir()+
+				"；自定义目录请直接编辑 ~/.owl/migrate/agent.yaml")
+		return
+	}
+	if !webAgentJarOK(next.AgentJar) {
+		writeError(w, http.StatusForbidden,
+			"出于安全考虑，Web 界面只能引用默认驱动目录内的 owl-agent.jar；自定义路径请直接编辑 ~/.owl/migrate/agent.yaml")
+		return
+	}
 	if err := profilestore.SaveAgentSettings(next); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Mirror into active in-memory config so subsequent test/job calls see it immediately.
-	s.mu.Lock()
-	s.cfg.Agent = next
-	s.cfg.Source.Agent = next
-	s.cfg.Target.Agent = next
-	s.mu.Unlock()
+	// Mirror into active in-memory config so subsequent test/job calls see it
+	// immediately. Copy-on-write: readers hold the old pointer and never see a
+	// half-updated struct.
+	s.mutateConfigAtomically(func(c *config.Config) {
+		c.Agent = next
+		c.Source.Agent = next
+		c.Target.Agent = next
+	})
 
 	s.handleGetAgentSettings(w, r)
 }
@@ -105,19 +164,28 @@ func (s *Server) handlePutAgentSettings(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleEnsureAgentJar(w http.ResponseWriter, r *http.Request) {
 	eff := s.effectiveAgentConfig()
 	targetDir := eff.JarsDir
+	if targetDir != "" && !webJarsDirOK(targetDir) {
+		writeError(w, http.StatusForbidden,
+			"jars_dir 指向自定义目录（"+targetDir+"），Web 端不执行自动下载；如需自动下载请清空 jars_dir 或改回默认目录")
+		return
+	}
+	if !webAgentJarOK(eff.AgentJar) {
+		writeError(w, http.StatusForbidden, "agent_jar 指向受管目录之外，Web 端不执行自动下载")
+		return
+	}
 	if targetDir == "" {
 		targetDir = paths.JarsDir()
 		_ = os.MkdirAll(targetDir, 0755)
 		// Persist jars_dir so owl-agent.jar stays discoverable by jobs/workers.
 		eff.JarsDir = targetDir
 		_ = profilestore.SaveAgentSettings(eff)
-		s.mu.Lock()
-		if s.cfg.Agent.JarsDir == "" {
-			s.cfg.Agent.JarsDir = targetDir
-			s.cfg.Source.Agent.JarsDir = targetDir
-			s.cfg.Target.Agent.JarsDir = targetDir
-		}
-		s.mu.Unlock()
+		s.mutateConfigAtomically(func(c *config.Config) {
+			if c.Agent.JarsDir == "" {
+				c.Agent.JarsDir = targetDir
+				c.Source.Agent.JarsDir = targetDir
+				c.Target.Agent.JarsDir = targetDir
+			}
+		})
 	}
 	dirs := owljdbc.JarSearchDirs(targetDir)
 	jarPath, err := owlagent.EnsureAgentJar(dirs, eff.AgentJar)
@@ -138,7 +206,13 @@ func (s *Server) handleEnsureAgentJar(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListAgentJars(w http.ResponseWriter, r *http.Request) {
 	eff := s.effectiveAgentConfig()
-	managedDir := profilestore.EffectiveJarsDir(eff.JarsDir)
+	// eff.JarsDir is already the merged (config > agent.yaml > default) value,
+	// so resolve the managed dir inline instead of EffectiveJarsDir, which
+	// would re-read agent.yaml when it is empty.
+	managedDir := strings.TrimSpace(eff.JarsDir)
+	if managedDir == "" {
+		managedDir = paths.JarsDir()
+	}
 	managedAbs, _ := filepath.Abs(managedDir)
 
 	dirs := owljdbc.JarSearchDirs(eff.JarsDir)
@@ -244,6 +318,12 @@ func (s *Server) handleUploadAgentJar(w http.ResponseWriter, r *http.Request) {
 
 	eff := s.effectiveAgentConfig()
 	targetDir := profilestore.EffectiveJarsDir(eff.JarsDir)
+	if !webJarsDirOK(targetDir) {
+		writeError(w, http.StatusForbidden,
+			"出于安全考虑，Web 界面只能上传到默认驱动目录 "+paths.JarsDir()+
+				"；当前 jars_dir 为自定义目录，请直接放置文件或改回默认目录")
+		return
+	}
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		writeError(w, http.StatusInternalServerError, "创建 jars 目录失败: "+err.Error())
 		return
@@ -260,35 +340,53 @@ func (s *Server) handleUploadAgentJar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmp := dest + ".part"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	// Unique temp name: the fixed "<dest>.part" broke under concurrent uploads
+	// of the same file name (interleaved writes, spurious ENOENT on rename)
+	// and followed a planted symlink.
+	tmp, err := os.CreateTemp(dirAbs, ".jar-*"+".part")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "写入临时文件失败: "+err.Error())
 		return
 	}
+	tmpName := tmp.Name()
+	cleanupTmp := func() { tmp.Close(); _ = os.Remove(tmpName) }
+
 	written := int64(0)
-	if _, err := out.Write(magic[:]); err != nil {
-		out.Close()
-		_ = os.Remove(tmp)
+	if _, err := tmp.Write(magic[:]); err != nil {
+		cleanupTmp()
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	written += 2
-	n, err := io.Copy(out, io.LimitReader(file, maxJarUploadBytes))
+	// Copy one byte beyond the limit so an oversized upload is detected as a
+	// truncated write instead of silently committing a broken JAR.
+	n, err := io.Copy(tmp, io.LimitReader(file, maxJarUploadBytes-2+1))
 	if err != nil {
-		out.Close()
-		_ = os.Remove(tmp)
+		cleanupTmp()
 		writeError(w, http.StatusInternalServerError, "保存文件失败: "+err.Error())
 		return
 	}
-	written += n
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
+	if written+n > maxJarUploadBytes {
+		cleanupTmp()
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("文件超过大小上限 %d MiB", maxJarUploadBytes>>20))
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.Remove(tmp)
+	// Validate the archive structure before committing: the 2-byte magic only
+	// proves "some ZIP-ish content"; a truncated or corrupt JAR would sit in
+	// the driver dir until an agent launch fails cryptically.
+	if _, err := zip.OpenReader(tmpName); err != nil {
+		_ = os.Remove(tmpName)
+		writeError(w, http.StatusBadRequest, "文件不是合法的 JAR/ZIP 归档: "+err.Error())
+		return
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		_ = os.Remove(tmpName)
 		writeError(w, http.StatusInternalServerError, "提交 JAR 文件失败: "+err.Error())
 		return
 	}
@@ -298,13 +396,13 @@ func (s *Server) handleUploadAgentJar(w http.ResponseWriter, r *http.Request) {
 	if eff.JarsDir == "" {
 		eff.JarsDir = targetDir
 		_ = profilestore.SaveAgentSettings(eff)
-		s.mu.Lock()
-		if s.cfg.Agent.JarsDir == "" {
-			s.cfg.Agent.JarsDir = targetDir
-			s.cfg.Source.Agent.JarsDir = targetDir
-			s.cfg.Target.Agent.JarsDir = targetDir
-		}
-		s.mu.Unlock()
+		s.mutateConfigAtomically(func(c *config.Config) {
+			if c.Agent.JarsDir == "" {
+				c.Agent.JarsDir = targetDir
+				c.Source.Agent.JarsDir = targetDir
+				c.Target.Agent.JarsDir = targetDir
+			}
+		})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -326,6 +424,11 @@ func (s *Server) handleDeleteAgentJar(w http.ResponseWriter, r *http.Request) {
 	}
 	eff := s.effectiveAgentConfig()
 	targetDir := profilestore.EffectiveJarsDir(eff.JarsDir)
+	if !webJarsDirOK(targetDir) {
+		writeError(w, http.StatusForbidden,
+			"出于安全考虑，Web 界面只能删除默认驱动目录中的 JAR；当前 jars_dir 为自定义目录")
+		return
+	}
 	dirAbs, err := filepath.Abs(targetDir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

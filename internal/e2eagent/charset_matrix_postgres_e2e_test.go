@@ -174,12 +174,12 @@ func TestE2E_CharsetMatrixPostgres(t *testing.T) {
 				}
 				impRes, err := importer.New(tgtDB, importer.Config{
 					SourceDir: dir, CSVDelimiter: ",", CSVNullMarker: "\\N",
-					NullIf: []string{"NULL", "null", "\\N"},
+					NullIf:         []string{"NULL", "null", "\\N"},
 					CommitInterval: 100, ErrorPolicy: "stop",
 					MaxWorkers: 1, TargetDBType: "postgres",
-					DateTimeFormat: "yyyyMMddHHmmss",
+					DateTimeFormat:    "yyyyMMddHHmmss",
 					PlaceholderFamily: tgtPH,
-					TruncateBefore: true,
+					TruncateBefore:    true,
 				}).ImportTables(context.Background(), tables,
 					map[string]string{"public": "public"})
 				if err != nil {

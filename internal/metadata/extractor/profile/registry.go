@@ -22,15 +22,28 @@ type Registry struct {
 	builtin map[string]*Profile
 	user    map[string]*Profile
 	local   map[string]*Profile
+	// resolved memoizes resolveLocked results keyed by visit key (plain name,
+	// or "builtin:<name>" for builtin-only resolution). Full inheritance
+	// resolution deep-copies every layer and rewrites every SQL's
+	// placeholders on each level — without the memo, every Resolve of a
+	// 4-level chain redoes 4 clones + merges + dozens of rewrites. Cleared on
+	// any layer write; readers get a defensive Clone.
+	resolved map[string]*Profile
 }
 
 // NewRegistry creates an empty layered Registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		builtin: make(map[string]*Profile),
-		user:    make(map[string]*Profile),
-		local:   make(map[string]*Profile),
+		builtin:  make(map[string]*Profile),
+		user:     make(map[string]*Profile),
+		local:    make(map[string]*Profile),
+		resolved: make(map[string]*Profile),
 	}
+}
+
+// invalidate drops the resolved-profile memo; callers hold the write lock.
+func (r *Registry) invalidate() {
+	r.resolved = make(map[string]*Profile)
 }
 
 // SetBuiltins loads parsed built-in profiles into the base layer.
@@ -47,6 +60,7 @@ func (r *Registry) SetBuiltins(profiles []*Profile) {
 		cp.BuiltinBase = true
 		r.builtin[cp.Name] = cp
 	}
+	r.invalidate()
 }
 
 // SetUserProfiles replaces the persistent user layer (e.g. from ~/.owl/migrate/profiles/).
@@ -67,6 +81,7 @@ func (r *Registry) SetUserProfiles(profiles []*Profile) {
 		}
 		r.user[cp.Name] = cp
 	}
+	r.invalidate()
 }
 
 // PutUserProfile inserts or updates one profile in the persistent user layer.
@@ -84,6 +99,7 @@ func (r *Registry) PutUserProfile(p *Profile) {
 		cp.Source = "custom"
 	}
 	r.user[cp.Name] = cp
+	r.invalidate()
 }
 
 // DeleteUserProfile removes a user override/custom profile (restoring builtin if any).
@@ -91,6 +107,7 @@ func (r *Registry) DeleteUserProfile(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.user, strings.ToLower(strings.TrimSpace(name)))
+	r.invalidate()
 }
 
 // SetLocalProfiles sets transient config-scoped overrides.
@@ -111,6 +128,7 @@ func (r *Registry) SetLocalProfiles(profiles []*Profile) {
 		}
 		r.local[cp.Name] = cp
 	}
+	r.invalidate()
 }
 
 // Has reports whether name exists in any layer.
@@ -177,10 +195,23 @@ func (r *Registry) ListNames() []string {
 }
 
 // Resolve resolves name with full inheritance and self-override support.
+// Results are memoized per visit key and returned as defensive clones, so
+// repeated lookups (capabilities, query specs, family probes per request) do
+// not re-walk the extends chain.
 func (r *Registry) Resolve(name string) (*Profile, error) {
 	n := strings.ToLower(strings.TrimSpace(name))
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	if cached, ok := r.resolved[n]; ok {
+		defer r.mu.RUnlock()
+		return cached.Clone(), nil
+	}
+	r.mu.RUnlock()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cached, ok := r.resolved[n]; ok {
+		return cached.Clone(), nil
+	}
 	return r.resolveLocked(n, false, map[string]bool{})
 }
 
@@ -201,7 +232,7 @@ func (r *Registry) ResolveDraft(draft *Profile) (*Profile, error) {
 		cp.Source = "custom"
 	}
 
-	visiting := map[string]bool{"draft:" + cp.Name: true}
+	visiting := map[string]bool{cp.Name: true}
 	var resolved *Profile
 	switch {
 	case cp.Extends != "" && cp.Extends != cp.Name:
@@ -246,6 +277,10 @@ func (r *Registry) resolveLocked(name string, builtinOnly bool, visiting map[str
 		return nil, fmt.Errorf("metadata profile %q not found", name)
 	}
 
+	if cached, ok := r.resolved[visitKey]; ok {
+		return cached.Clone(), nil
+	}
+
 	visiting[visitKey] = true
 	defer delete(visiting, visitKey)
 
@@ -260,19 +295,25 @@ func (r *Registry) resolveLocked(name string, builtinOnly bool, visiting map[str
 		if err != nil {
 			return nil, err
 		}
-		resolved = Merge(parent, raw)
+		resolved = Merge(parent.Clone(), raw)
 	case raw.Extends != "":
 		parent, err := r.resolveLocked(raw.Extends, false, visiting)
 		if err != nil {
 			return nil, fmt.Errorf("profile %q extends %q: %w", name, raw.Extends, err)
 		}
-		resolved = Merge(parent, raw)
+		resolved = Merge(parent.Clone(), raw)
 	default:
 		resolved = raw.Clone()
 	}
 
 	applyResolvedDefaults(resolved)
-	return resolved, nil
+	if r.resolved == nil {
+		r.resolved = make(map[string]*Profile)
+	}
+	r.resolved[visitKey] = resolved
+	// The memo holds the master copy; every caller gets a clone so later
+	// mutations (Merge into a draft, caller tweaks) never leak into it.
+	return resolved.Clone(), nil
 }
 
 func applyResolvedDefaults(resolved *Profile) {

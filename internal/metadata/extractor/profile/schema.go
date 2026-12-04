@@ -48,11 +48,11 @@ type JDBCSpec struct {
 type QuerySpec struct {
 	SQL         string              `yaml:"sql,omitempty" json:"sql,omitempty"`
 	FallbackSQL []string            `yaml:"fallback_sql,omitempty" json:"fallback_sql,omitempty"`
-	Binds       []string            `yaml:"binds,omitempty" json:"binds,omitempty"`         // schema | schema_upper | schema_lower | literal
-	OnError     string              `yaml:"on_error,omitempty" json:"on_error,omitempty"`   // fail | warn_empty | skip
-	Disabled    bool                `yaml:"disabled,omitempty" json:"disabled,omitempty"`   // explicitly disable an inherited object query
-	Enrich      string              `yaml:"enrich,omitempty" json:"enrich,omitempty"`       // optional built-in post-processing hook
-	Mapping     map[string]FieldMap `yaml:"mapping,omitempty" json:"mapping,omitempty"`     // IR field name -> SQL column / default / transform
+	Binds       []string            `yaml:"binds,omitempty" json:"binds,omitempty"`       // schema | schema_upper | schema_lower | literal
+	OnError     string              `yaml:"on_error,omitempty" json:"on_error,omitempty"` // fail | warn_empty | skip
+	Disabled    bool                `yaml:"disabled,omitempty" json:"disabled,omitempty"` // explicitly disable an inherited object query
+	Enrich      string              `yaml:"enrich,omitempty" json:"enrich,omitempty"`     // optional built-in post-processing hook
+	Mapping     map[string]FieldMap `yaml:"mapping,omitempty" json:"mapping,omitempty"`   // IR field name -> SQL column / default / transform
 	Description string              `yaml:"description,omitempty" json:"description,omitempty"`
 }
 

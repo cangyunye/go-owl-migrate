@@ -13,14 +13,14 @@ import (
 type TypeCapability struct {
 	Type               string   `json:"type"`
 	Family             string   `json:"family,omitempty"`
-	Native             bool     `json:"native"`                         // native database/sql driver linked into this binary
-	NativeTag          string   `json:"native_tag,omitempty"`           // build tag that would link it (when known but unlinked)
-	Agent              bool     `json:"agent"`                          // owljdbc catalog covers the type
-	DriverClass        string   `json:"driver_class,omitempty"`         // JDBC driver class when Agent=true
-	JarGlobs           []string `json:"jar_globs,omitempty"`            // expected JDBC driver jar globs
-	URLFromDSN         bool     `json:"url_from_dsn,omitempty"`         // true when raw JDBC URL is passed verbatim
-	JarPath            string   `json:"jar_path,omitempty"`             // first matching driver jar ("" = none found)
-	RecommendedChannel string   `json:"recommended_channel,omitempty"`  // native | agent
+	Native             bool     `json:"native"`                        // native database/sql driver linked into this binary
+	NativeTag          string   `json:"native_tag,omitempty"`          // build tag that would link it (when known but unlinked)
+	Agent              bool     `json:"agent"`                         // owljdbc catalog covers the type
+	DriverClass        string   `json:"driver_class,omitempty"`        // JDBC driver class when Agent=true
+	JarGlobs           []string `json:"jar_globs,omitempty"`           // expected JDBC driver jar globs
+	URLFromDSN         bool     `json:"url_from_dsn,omitempty"`        // true when raw JDBC URL is passed verbatim
+	JarPath            string   `json:"jar_path,omitempty"`            // first matching driver jar ("" = none found)
+	RecommendedChannel string   `json:"recommended_channel,omitempty"` // native | agent
 }
 
 // TypeCapabilities reports capabilities for every known database type,

@@ -221,14 +221,22 @@ func buildKV(f Fields, oldDSN string) (string, error) {
 }
 
 // buildGenericURL 用 Decompose 时记录的 scheme 重建 scheme://user:pass@host[:port]/db。
+// The scheme cache is only filled by Decompose, so building a DSN for a
+// freshly registered type (driver wizard → datasources form, no old DSN ever
+// parsed) must fall back to the type name itself instead of erroring out —
+// the registry's url_template scheme convention matches the type name for
+// url-syntax profiles.
 func buildGenericURL(dbType string, f Fields, oldDSN string) (string, error) {
 	_ = oldDSN
 	scheme := ""
 	if v, ok := registeredScheme.Load(strings.ToLower(strings.TrimSpace(dbType))); ok {
 		scheme, _ = v.(string)
 	}
+	if scheme == "" {
+		scheme = strings.ToLower(strings.TrimSpace(dbType))
+	}
 	if scheme == "" || f.Host == "" {
-		return "", fmt.Errorf("host and a previously parsed DSN are required")
+		return "", fmt.Errorf("host is required")
 	}
 	s := scheme + "://" + userinfo(f.Username, f.Password) + "@" + f.Host
 	if f.Port != "" {

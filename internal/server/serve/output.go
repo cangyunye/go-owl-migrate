@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/cangyunye/go-owl-migrate/internal/paths"
 )
 
 // sqlOutputDir returns the directory where a sql-out migration worker writes
@@ -297,8 +299,9 @@ func (s *Server) handleJobExportFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleJobExportFileDownload streams one data artifact from the job's own
-// dirs. 路径清洗限制在产物目录内；仅允许已完成的任务下载，避免拉到写了一半
-// 的文件。
+// dirs. The requested name must be a single plain artifact file name (whitelist
+// by extension) resolved inside the job dirs — internal files like config.yaml
+// (which holds decrypted DSNs) are never downloadable.
 func (s *Server) handleJobExportFileDownload(w http.ResponseWriter, r *http.Request) {
 	jobID := r.PathValue("id")
 	if job, err := s.store.GetJob(jobID); err != nil {
@@ -320,16 +323,25 @@ func (s *Server) handleJobExportFileDownload(w http.ResponseWriter, r *http.Requ
 
 // resolveJobArtifact maps a client-supplied relative file name onto a real file
 // inside one of the job's artifact dirs; anything escaping those dirs (or a
-// directory itself) is rejected.
+// directory itself) is rejected. The name must be a single whitelisted artifact
+// file name — this is the guard that keeps job-internal files (config.yaml with
+// its decrypted DSNs, migrate_progress.json, …) out of the download path.
 func (s *Server) resolveJobArtifact(jobID, name string) (string, bool) {
+	raw := strings.TrimPrefix(name, "/")
+	if raw == "" || filepath.Base(raw) != raw || strings.ContainsAny(raw, `/\`) || !isArtifactFile(raw) {
+		return "", false
+	}
 	for _, dir := range s.jobDataDirs(jobID) {
 		full := filepath.Join(dir, filepath.FromSlash(name))
 		cleanDir := filepath.Clean(dir)
 		if !strings.HasPrefix(filepath.Clean(full), cleanDir+string(os.PathSeparator)) {
 			continue
 		}
-		info, err := os.Stat(full)
-		if err != nil || info.IsDir() {
+		// Lstat: a symlink inside the job dir pointing at an arbitrary host
+		// file (config.yaml is not the only sensitive target) must not be
+		// followed by http.ServeFile.
+		info, err := os.Lstat(full)
+		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
 		return full, true
@@ -553,20 +565,51 @@ func (s *Server) handleListArtifacts(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleStandaloneArtifactDownload streams one file from the shared export dir,
-// restricted to that directory (the only place unowned artifacts live).
+// restricted to that directory (the only place unowned artifacts live). The
+// name must be a single whitelisted artifact file name, and the directory
+// itself must not sit inside the managed OWL home: export.output_dir is
+// client-settable via PUT /config, so without this guard a client could
+// retarget the download root at ~/.owl/migrate and read the credential stores
+// (datasources/, ai/, jars/, .ds_key) or any other host file.
 func (s *Server) handleStandaloneArtifactDownload(w http.ResponseWriter, r *http.Request) {
 	dir := s.sharedExportDir()
+	if !sharedDownloadDirOK(dir) {
+		writeError(w, http.StatusForbidden,
+			"export.output_dir 指向受管目录，产物下载被拒绝；请改用独立的数据输出目录")
+		return
+	}
 	name := filepath.Clean("/" + r.URL.Query().Get("name"))
-	full := filepath.Join(dir, filepath.FromSlash(name))
-	if !strings.HasPrefix(filepath.Clean(full), filepath.Clean(dir)+string(os.PathSeparator)) {
+	raw := strings.TrimPrefix(name, "/")
+	if raw == "" || filepath.Base(raw) != raw || strings.ContainsAny(raw, `/\`) || !isArtifactFile(raw) {
 		writeError(w, http.StatusBadRequest, "invalid file name")
 		return
 	}
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
+	full := filepath.Join(dir, filepath.FromSlash(name))
+	info, err := os.Lstat(full)
+	if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		writeError(w, http.StatusNotFound, "file not found")
 		return
 	}
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(filepath.Base(full)))
 	http.ServeFile(w, r, full)
+}
+
+// sharedDownloadDirOK rejects a shared export dir that is inside (or equal to)
+// the managed OWL home directory, where the credential stores live.
+func sharedDownloadDirOK(dir string) bool {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	homeAbs, err := filepath.Abs(paths.Home())
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(homeAbs, abs)
+	if err != nil {
+		return false
+	}
+	// rel escaping the home prefix (".." / "../…") means dir lies outside the
+	// managed home — the only place a downloadable shared export dir may live.
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }

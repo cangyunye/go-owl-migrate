@@ -159,6 +159,14 @@ func (b ImportBatchConfig) isZero() bool {
 func (d DataTransforms) isZero() bool {
 	return d.DatetimeFormat == "" && !d.TrimStrings && len(d.NullIf) == 0 && len(d.ColumnDatetimeFormats) == 0
 }
+
+// IsZero is the exported form of isZero for cross-package checks.
+func (d DataTransforms) IsZero() bool { return d.isZero() }
+
+// IsZero reports whether no exclusion rule is configured.
+func (c TableExcludeConfig) IsZero() bool {
+	return len(c.Glob) == 0 && len(c.Regex) == 0 && len(c.Schemas) == 0 && len(c.Tables) == 0
+}
 func (t TableListConfig) isZero() bool { return len(t.Include) == 0 }
 
 // ValidDialects lists supported target dialects.
@@ -705,6 +713,24 @@ type TableListConfig struct {
 	Exclude TableExcludeConfig `yaml:"exclude,omitempty"`
 }
 
+// IsZero is the exported form of isZero for cross-package zero checks.
+func (o OnlineConfig) IsZero() bool { return o.isZero() }
+
+// IsZero reports whether no export CSV knob is set (maps make the struct
+// non-comparable, so == cannot be used).
+func (c ExportCSVConfig) IsZero() bool {
+	return c.Delimiter == "" && c.LineTerminator == "" && c.QuoteChar == "" && c.EscapeChar == "" &&
+		c.Encoding == "" && !c.Header && c.NullRepresentation == "" &&
+		len(c.NullOverrides) == 0 && !c.EmptyStringToNull
+}
+
+// IsZero reports whether no import CSV knob is set.
+func (c ImportCSVConfig) IsZero() bool {
+	return c.Delimiter == "" && c.Encoding == "" && !c.HasHeader && c.NullMarker == "" &&
+		len(c.NullIdentifiers.Strings) == 0 && !c.NullIdentifiers.CaseSensitive && c.NullIdentifiers.Regex == "" &&
+		!c.NullSemantics.OracleEmptyStringIsNull && !c.NullSemantics.NumericZeroNotNull
+}
+
 // OnlineConfig holds configuration for the online incremental migration
 // (owl-migrate online) feature: trigger CDC capture and ordered replay.
 type OnlineConfig struct {
@@ -869,7 +895,18 @@ func (c *Config) ApplyDefaults() {
 	if !c.Import.CSV.HasHeader {
 		c.Import.CSV.HasHeader = true
 	}
-	// online defaults
+	// online defaults — only when the section is actually configured. Filling
+	// them unconditionally made every plain migrate/export config carry a
+	// fully-populated online: block after a web save (preserveUnmodeledFields
+	// copies non-zero base sections) and broke OnlineConfig.isZero().
+	if !c.Online.isZero() {
+		c.applyOnlineDefaults()
+	}
+}
+
+// applyOnlineDefaults fills the online section's unset fields with the shipped
+// defaults. Called only when the section is configured (see ApplyDefaults).
+func (c *Config) applyOnlineDefaults() {
 	if c.Online.CDC.ChangelogPrefix == "" {
 		c.Online.CDC.ChangelogPrefix = "owl_chg_"
 	}
@@ -909,6 +946,7 @@ func (c *Config) ApplyDefaults() {
 	if c.Online.State.DB == "" {
 		c.Online.State.DB = "./output/online/online.db"
 	}
+
 }
 
 func (c *Config) validate() error {
@@ -960,11 +998,6 @@ func (c *Config) validate() error {
 	case "", "skip", "stop", "retry":
 	default:
 		return fmt.Errorf("invalid online.sync.on_error %q: must be skip/stop/retry", c.Online.Sync.OnError)
-	}
-	switch strings.ToLower(strings.TrimSpace(c.Export.FiltersCheck)) {
-	case "", "count", "off":
-	default:
-		return fmt.Errorf("invalid export.filters_check %q: must be count or off", c.Export.FiltersCheck)
 	}
 	if c.AI != (AIConfig{}) {
 		a := c.AI

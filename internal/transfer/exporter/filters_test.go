@@ -35,12 +35,12 @@ func empDef() *md.TableDef {
 
 func TestValidateFilterFragment(t *testing.T) {
 	bad := map[string]string{
-		"multi-statement":  "a=1; drop table x",
-		"line-comment":     "a=1 -- and b",
-		"block-comment":    "a=1 /* sneak */",
-		"qmark-bind":       "a = ?",
-		"numbered-bind":    "a = :1",
-		"empty":            "   ",
+		"multi-statement": "a=1; drop table x",
+		"line-comment":    "a=1 -- and b",
+		"block-comment":   "a=1 /* sneak */",
+		"qmark-bind":      "a = ?",
+		"numbered-bind":   "a = :1",
+		"empty":           "   ",
 	}
 	for name, f := range bad {
 		if err := ValidateFilterFragment(f); err == nil {
@@ -57,11 +57,11 @@ func TestValidateFilterFragment(t *testing.T) {
 
 func TestResolveFilterSemantics(t *testing.T) {
 	filters := map[string]string{
-		"SCOTT.EMP":   "exact=1",
-		"*.LOG_*":     "logt=1",
-		"LOG_*":       "logt=2", // 与 *.LOG_* 对 LOG 表构成歧义
-		"SCOTT.*":     "schema=1",
-		"EMP":         "bare=1", // 与 SCOTT.EMP 精确键共存：精确优先不参与歧义
+		"SCOTT.EMP": "exact=1",
+		"*.LOG_*":   "logt=1",
+		"LOG_*":     "logt=2", // 与 *.LOG_* 对 LOG 表构成歧义
+		"SCOTT.*":   "schema=1",
+		"EMP":       "bare=1", // 与 SCOTT.EMP 精确键共存：精确优先不参与歧义
 	}
 	e, _ := newFilterExporter(t, filters)
 
@@ -90,12 +90,12 @@ func TestResolveFilterSemantics(t *testing.T) {
 
 func TestBuildBatchQueryWithWhere(t *testing.T) {
 	cases := []struct {
-		name  string
-		pks   []string
-		where string
+		name   string
+		pks    []string
+		where  string
 		cursor bool
 		offset int
-		want  string
+		want   string
 	}{
 		{"no-pk + where", nil, "deptno = 20", false, 0,
 			`SELECT "A" FROM "SCOTT"."EMP" WHERE deptno = 20 LIMIT 100`},

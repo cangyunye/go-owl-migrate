@@ -674,7 +674,9 @@ func saveMigrateState(path string, ms *migrateState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	// The resume state carries the export/output paths, not credentials — but
+	// it describes the migration targets, so keep it owner-only as well.
+	return os.WriteFile(path, data, 0600)
 }
 
 func (ms *migrateState) markExported(key string, rows int64, err error) {

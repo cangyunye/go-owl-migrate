@@ -45,8 +45,8 @@ type Record struct {
 	Type         string `json:"type" yaml:"type"`
 	Schema       string `json:"schema" yaml:"schema"`
 	DSN          string `json:"dsn" yaml:"dsn"`
-	Channel      string `json:"channel,omitempty" yaml:"channel,omitempty"`             // auto | native | agent
-	CompatMode   string `json:"compat_mode,omitempty" yaml:"compat_mode,omitempty"`     // mysql | oracle (OceanBase/GoldenDB)
+	Channel      string `json:"channel,omitempty" yaml:"channel,omitempty"`         // auto | native | agent
+	CompatMode   string `json:"compat_mode,omitempty" yaml:"compat_mode,omitempty"` // mysql | oracle (OceanBase/GoldenDB)
 	AgentJarsDir string `json:"agent_jars_dir,omitempty" yaml:"agent_jars_dir,omitempty"`
 	Remark       string `json:"remark" yaml:"remark"`
 	Created      string `json:"created" yaml:"created"`
@@ -134,16 +134,16 @@ func (s *Store) List() ([]Info, error) {
 		if rec == nil {
 			continue
 		}
-			out = append(out, Info{
-				Name:         rec.Name,
-				Type:         rec.Type,
-				Schema:       rec.Schema,
-				Channel:      rec.Channel,
-				CompatMode:   rec.CompatMode,
-				AgentJarsDir: rec.AgentJarsDir,
-				Remark:       rec.Remark,
-				Updated:      rec.Updated,
-			})
+		out = append(out, Info{
+			Name:         rec.Name,
+			Type:         rec.Type,
+			Schema:       rec.Schema,
+			Channel:      rec.Channel,
+			CompatMode:   rec.CompatMode,
+			AgentJarsDir: rec.AgentJarsDir,
+			Remark:       rec.Remark,
+			Updated:      rec.Updated,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
 	return out, nil

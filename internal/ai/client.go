@@ -95,18 +95,27 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+// sharedTransport is the connection pool for all vendor calls. Every
+// NewClient used to Clone the default Transport, so each HTTP request paid a
+// fresh TLS handshake and dropped keep-alive connections across turns of the
+// same conversation. One shared pool (Proxy hook included) lets idle
+// connections to the vendor be reused across clients and requests.
+var sharedTransport = func() http.RoundTripper {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = aiProxy
+	return tr
+}()
+
 // NewClient builds a client. baseURL is the API root without /chat/completions.
 func NewClient(baseURL, apiKey, model string, timeout time.Duration) *Client {
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = aiProxy
 	return &Client{
 		baseURL:   strings.TrimRight(baseURL, "/"),
 		apiKey:    apiKey,
 		model:     model,
-		hc:        &http.Client{Timeout: timeout, Transport: tr},
+		hc:        &http.Client{Timeout: timeout, Transport: sharedTransport},
 		maxRetry:  3,
 		clientKey: "vendor",
 	}

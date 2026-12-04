@@ -114,4 +114,9 @@ export function render(root /*Element*/) {
 
     loadArtifacts();
     timer = setInterval(loadArtifacts, 10000);
+
+    // Router cleanup hook: stop the auto-refresh when leaving the view.
+    return function cleanup() {
+        if (timer) { clearInterval(timer); timer = null; }
+    };
 }

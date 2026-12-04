@@ -90,8 +90,10 @@ func TestDialectFamilies(t *testing.T) {
 		{"postgres", "postgres", false, false, true},
 		{"greenplum contains postgres", "greenplum-postgres", false, false, true},
 		{"opengaussdb", "opengaussdb", false, false, true},
-		{"panweidb mysql", "panweidb-mysql", true, false, true},
-		{"panweidb oracle", "panweidb-oracle", false, true, true},
+		// PanWeiDB always uses the PostgreSQL wire regardless of its SQL-mode
+		// suffix (dbconn.Family is the authority the exporter follows too).
+		{"panweidb mysql", "panweidb-mysql", false, false, true},
+		{"panweidb oracle", "panweidb-oracle", false, false, true},
 		{"kingbase", "kingbase", false, false, true},
 		{"sqlite3", "sqlite3", false, false, true},
 		{"duckdb", "duckdb", false, false, true},

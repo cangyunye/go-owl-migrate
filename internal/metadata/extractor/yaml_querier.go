@@ -17,17 +17,17 @@ import (
 // QueryTrace records one executed metadata query for observability (logs, CLI
 // diagnostics, and Web dry-run inspection).
 type QueryTrace struct {
-	Object        string   `json:"object"`
-	Profile       string   `json:"profile"`
-	ProfileSource string   `json:"profile_source,omitempty"`
-	ExecutedSQL   string   `json:"executed_sql"`
-	FallbackIndex int      `json:"fallback_index"` // 0 = primary SQL, >=1 = fallback_sql[i-1]
-	Binds         []any    `json:"binds,omitempty"`
-	RowCount      int      `json:"row_count"`
-	ElapsedMS     int64    `json:"elapsed_ms"`
-	Status        string   `json:"status"` // ok | fallback_ok | warn_empty | skipped | error
-	Warning       string   `json:"warning,omitempty"`
-	Error         string   `json:"error,omitempty"`
+	Object        string `json:"object"`
+	Profile       string `json:"profile"`
+	ProfileSource string `json:"profile_source,omitempty"`
+	ExecutedSQL   string `json:"executed_sql"`
+	FallbackIndex int    `json:"fallback_index"` // 0 = primary SQL, >=1 = fallback_sql[i-1]
+	Binds         []any  `json:"binds,omitempty"`
+	RowCount      int    `json:"row_count"`
+	ElapsedMS     int64  `json:"elapsed_ms"`
+	Status        string `json:"status"` // ok | fallback_ok | warn_empty | skipped | error
+	Warning       string `json:"warning,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 // ExtractTrace collects per-object QueryTrace entries for an extraction run.
@@ -71,11 +71,28 @@ type YAMLQuerier struct {
 	Profile *profile.Profile
 	Logger  *zap.Logger
 	Trace   *ExtractTrace
+	// extractCtx is the caller's context injected by ExtractWithOptions, so
+	// timeouts / Ctrl-C / Web request cancellation actually abort metadata
+	// queries. Methods fall back to context.Background() when unset.
+	extractCtx context.Context
 }
 
 // NewYAMLQuerier creates a MetadataQuerier backed by a resolved profile.
 func NewYAMLQuerier(p *profile.Profile, log *zap.Logger, trace *ExtractTrace) *YAMLQuerier {
 	return &YAMLQuerier{Profile: p, Logger: log, Trace: trace}
+}
+
+// setExtractCtx injects the caller's context; used via an optional interface
+// by ExtractWithOptions so the concrete type stays behind the MetadataQuerier
+// abstraction.
+func (q *YAMLQuerier) setExtractCtx(ctx context.Context) { q.extractCtx = ctx }
+
+// callCtx returns the extraction context or Background when none was injected.
+func (q *YAMLQuerier) callCtx() context.Context {
+	if q.extractCtx != nil {
+		return q.extractCtx
+	}
+	return context.Background()
 }
 
 func (q *YAMLQuerier) Type() string {
@@ -153,7 +170,7 @@ func (q *YAMLQuerier) queryRows(ctx context.Context, db *sql.DB, objName, schema
 	// all_mviews so older OceanBase tenants (<4.3.3) never touch all_mviews.
 	if spec.Enrich == "oracle_mviews_ob_guard" {
 		oq := q.oracleHelper()
-		if ver, ok := oq.queryVersion(db); ok && !ver.atLeast(4, 3, 3) {
+		if ver, ok := oq.queryVersion(q.callCtx(), db); ok && !ver.atLeast(4, 3, 3) {
 			tr.Status = "skipped"
 			tr.Warning = fmt.Sprintf("OceanBase version %d.%d.%d < 4.3.3, skipping all_mviews", ver.major, ver.minor, ver.patch)
 			q.Trace.add(tr)
@@ -286,15 +303,20 @@ func runAndScanAll(ctx context.Context, db *sql.DB, sqlText string, args []any, 
 		lowerCols[i] = strings.ToLower(strings.TrimSpace(c))
 	}
 
+	// Reusable scan buffers: allocating two []any per row inside the hot loop
+	// multiplied GC pressure on large schemas (columns query alone can be
+	// 100k+ rows). Values are consumed into the row map before the next Scan,
+	// and normalizeScannedValue copies []byte to string, so reuse is safe.
+	holders := make([]any, len(rawCols))
+	ptrs := make([]any, len(rawCols))
+	for i := range holders {
+		ptrs[i] = &holders[i]
+	}
+
 	for rows.Next() {
 		if limit > 0 && len(out) >= limit {
 			truncated = true
 			break
-		}
-		holders := make([]any, len(rawCols))
-		ptrs := make([]any, len(rawCols))
-		for i := range holders {
-			ptrs[i] = &holders[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, nil, false, err
@@ -491,7 +513,7 @@ func (q *YAMLQuerier) QuerySchemas(db *sql.DB) ([]string, error) {
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "schemas", "", spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "schemas", "", spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -510,7 +532,7 @@ func (q *YAMLQuerier) QueryTables(db *sql.DB, schema string) ([]*md.TableDef, er
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "tables", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "tables", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -520,12 +542,12 @@ func (q *YAMLQuerier) QueryTables(db *sql.DB, schema string) ([]*md.TableDef, er
 	}
 	switch spec.Enrich {
 	case "mysql_partitions":
-		enrichMySQLPartitions(db, schema, tables)
+		enrichMySQLPartitions(q.callCtx(), db, schema, tables)
 	case "oracle_partitions":
-		enrichOraclePartitions(db, schema, tables, q.oracleHelper())
+		enrichOraclePartitions(q.callCtx(), db, schema, tables, q.oracleHelper())
 	case "pg_tables_enrich":
-		enrichPGPartitions(db, schema, tables)
-		enrichPGRowCounts(db, schema, tables)
+		enrichPGPartitions(q.callCtx(), db, schema, tables)
+		enrichPGRowCounts(q.callCtx(), db, schema, tables)
 	}
 	return tables, nil
 }
@@ -535,7 +557,7 @@ func (q *YAMLQuerier) QueryColumns(db *sql.DB, schema string) ([]*md.ColumnDef, 
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "columns", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "columns", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +566,7 @@ func (q *YAMLQuerier) QueryColumns(db *sql.DB, schema string) ([]*md.ColumnDef, 
 		return nil, err
 	}
 	if spec.Enrich == "pg_identity_sequences" {
-		enrichPGIdentitySequences(db, schema, cols)
+		enrichPGIdentitySequences(q.callCtx(), db, schema, cols)
 	}
 	return cols, nil
 }
@@ -554,7 +576,7 @@ func (q *YAMLQuerier) QueryPrimaryKeys(db *sql.DB, schema string) ([]*md.Primary
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "primary_keys", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "primary_keys", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -566,7 +588,7 @@ func (q *YAMLQuerier) QueryIndexes(db *sql.DB, schema string) ([]*md.IndexDef, e
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "indexes", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "indexes", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +600,7 @@ func (q *YAMLQuerier) QueryForeignKeys(db *sql.DB, schema string) ([]*md.Foreign
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "foreign_keys", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "foreign_keys", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -590,7 +612,7 @@ func (q *YAMLQuerier) QueryViews(db *sql.DB, schema string) ([]*md.ViewDef, erro
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "views", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "views", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +624,7 @@ func (q *YAMLQuerier) QueryMViews(db *sql.DB, schema string) ([]*md.MViewDef, er
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "mviews", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "mviews", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +636,7 @@ func (q *YAMLQuerier) QuerySequences(db *sql.DB, schema string) ([]*md.SequenceD
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "sequences", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "sequences", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +648,7 @@ func (q *YAMLQuerier) QueryTriggers(db *sql.DB, schema string) ([]*md.TriggerDef
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "triggers", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "triggers", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +660,7 @@ func (q *YAMLQuerier) QuerySynonyms(db *sql.DB, schema string) ([]*md.SynonymDef
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "synonyms", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "synonyms", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +672,7 @@ func (q *YAMLQuerier) QueryFunctions(db *sql.DB, schema string) ([]*md.FunctionD
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "functions", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "functions", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -658,16 +680,16 @@ func (q *YAMLQuerier) QueryFunctions(db *sql.DB, schema string) ([]*md.FunctionD
 	if spec.Enrich == "oracle_functions_ddl" {
 		oq := q.oracleHelper()
 		for _, fn := range funcs {
-			ddl, derr := oracleObjectDDL(db, oq, fn.FunctionType, fn.FunctionName, schema)
+			ddl, derr := oracleObjectDDL(q.callCtx(), db, oq, fn.FunctionType, fn.FunctionName, schema)
 			if derr == nil && strings.TrimSpace(ddl) != "" {
 				fn.FunctionBody = strings.TrimSpace(ddl)
-			} else if src, serr := oracleSourceText(db, oq, schema, fn.FunctionName, fn.FunctionType); serr == nil {
+			} else if src, serr := oracleSourceText(q.callCtx(), db, oq, schema, fn.FunctionName, fn.FunctionType); serr == nil {
 				fn.FunctionBody = src
 			} else if spec.EffectiveOnError("functions") == "fail" {
 				return nil, serr
 			}
 			if strings.EqualFold(fn.FunctionType, "FUNCTION") {
-				fn.ReturnType = oracleFunctionReturnType(db, oq, schema, fn.FunctionName)
+				fn.ReturnType = oracleFunctionReturnType(q.callCtx(), db, oq, schema, fn.FunctionName)
 			}
 		}
 	}
@@ -679,7 +701,7 @@ func (q *YAMLQuerier) QueryPackages(db *sql.DB, schema string) ([]*md.PackageDef
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "packages", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "packages", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -687,9 +709,9 @@ func (q *YAMLQuerier) QueryPackages(db *sql.DB, schema string) ([]*md.PackageDef
 	if spec.Enrich == "oracle_packages_ddl" {
 		oq := q.oracleHelper()
 		for _, pkg := range pkgs {
-			ddl, derr := oracleObjectDDL(db, oq, "PACKAGE", pkg.PackageName, schema)
+			ddl, derr := oracleObjectDDL(q.callCtx(), db, oq, "PACKAGE", pkg.PackageName, schema)
 			if derr != nil {
-				ddl, derr = oracleSourceText(db, oq, schema, pkg.PackageName, "PACKAGE")
+				ddl, derr = oracleSourceText(q.callCtx(), db, oq, schema, pkg.PackageName, "PACKAGE")
 				if derr != nil {
 					if spec.EffectiveOnError("packages") == "fail" {
 						return nil, derr
@@ -708,7 +730,7 @@ func (q *YAMLQuerier) QueryPackageBodies(db *sql.DB, schema string) ([]*md.Packa
 	if spec == nil {
 		return nil, nil
 	}
-	_, rows, _, _, err := q.queryRows(context.Background(), db, "package_bodies", schema, spec, 0)
+	_, rows, _, _, err := q.queryRows(q.callCtx(), db, "package_bodies", schema, spec, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -716,9 +738,9 @@ func (q *YAMLQuerier) QueryPackageBodies(db *sql.DB, schema string) ([]*md.Packa
 	if spec.Enrich == "oracle_package_bodies_ddl" {
 		oq := q.oracleHelper()
 		for _, body := range bodies {
-			ddl, derr := oracleObjectDDL(db, oq, "PACKAGE_BODY", body.PackageName, schema)
+			ddl, derr := oracleObjectDDL(q.callCtx(), db, oq, "PACKAGE_BODY", body.PackageName, schema)
 			if derr != nil {
-				ddl, derr = oracleSourceText(db, oq, schema, body.PackageName, "PACKAGE BODY")
+				ddl, derr = oracleSourceText(q.callCtx(), db, oq, schema, body.PackageName, "PACKAGE BODY")
 				if derr != nil {
 					if spec.EffectiveOnError("package_bodies") == "fail" {
 						return nil, derr

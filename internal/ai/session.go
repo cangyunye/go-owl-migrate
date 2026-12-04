@@ -87,10 +87,16 @@ func OpenSessions(dir string) (*SessionStore, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "sessions.db"))
+	// Same hardening as the job store: WAL + busy_timeout survive concurrent
+	// writers (a /ai/plan does 5-6 full-row saves while history endpoints
+	// read), and a single connection serializes writes instead of racing on
+	// SQLITE_BUSY.
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)", filepath.Join(dir, "sessions.db"))
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(1)
 	const schema = `
 CREATE TABLE IF NOT EXISTS ai_sessions (
 	id         TEXT PRIMARY KEY,

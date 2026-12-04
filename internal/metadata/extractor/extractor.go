@@ -261,10 +261,19 @@ func Extract(db *sql.DB, dbType, schema string) (*md.SchemaModel, error) {
 
 // ExtractWithOptions extracts metadata for the requested object subset (or all
 // objects when opts.Objects is empty) with structured logging and trace capture.
-func ExtractWithOptions(_ context.Context, db *sql.DB, dbType, schema string, opts ExtractOptions) (*md.SchemaModel, error) {
+func ExtractWithOptions(ctx context.Context, db *sql.DB, dbType, schema string, opts ExtractOptions) (*md.SchemaModel, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	querier, err := resolveQuerierWithOptions(dbType, opts)
 	if err != nil {
 		return nil, err
+	}
+	// Inject the caller's context so metadata queries honor timeouts and
+	// cancellation (Ctrl-C, Web request abort). YAMLQuerier covers every
+	// SQL-catalog dialect; sqlite3/duckdb PRAGMA queriers stay untouched.
+	if qa, ok := querier.(interface{ setExtractCtx(context.Context) }); ok {
+		qa.setExtractCtx(ctx)
 	}
 	if opts.Logger != nil {
 		opts.Logger.Debug("extractor.start",

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -526,5 +527,67 @@ func TestPlanPersistsTitleKeywords(t *testing.T) {
 		if !strings.Contains(resp.Session.Keywords, kw) {
 			t.Errorf("keywords %q missing %q", resp.Session.Keywords, kw)
 		}
+	}
+}
+
+// TestYamlSlotsDSNSanitized: session slots persist to sessions.db, get echoed
+// back in HTTP responses and are replayed to the vendor LLM — the source DSN
+// must never land there with a plaintext password, whichever engine produced
+// the YAML (ADR-0002 invariant).
+func TestYamlSlotsDSNSanitized(t *testing.T) {
+	const secret = "tiger"
+	cases := []struct {
+		name, dsn string
+	}{
+		{"url-form", "oracle://scott:tiger@127.0.0.1:1521/XEPDB1"},
+		{"mysql-native", "scott:tiger@tcp(127.0.0.1:3306)/shop"},
+		{"pg-kv", "host=127.0.0.1 port=5432 user=postgres password=tiger dbname=mydb"},
+		{"kv", "host=db;port=5432;password=tiger;dbname=app"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			y := "source:\n  type: oracle\n  dsn: " + strconv.Quote(tc.dsn) + "\n  schema: SCOTT\n" +
+				"target:\n  type: postgres\n" +
+				"ddl:\n  target_dialect: postgres\n"
+			slots := yamlSlots(y)
+			got := slots["source_dsn"]
+			if got == "" {
+				t.Fatal("source_dsn slot missing")
+			}
+			if strings.Contains(got, secret) {
+				t.Errorf("plaintext password leaked into slot: %q", got)
+			}
+			if !strings.Contains(got, "******") {
+				t.Errorf("expected masked DSN, got %q", got)
+			}
+		})
+	}
+	// Sentinel DSNs pass through verbatim: later turns must still see the
+	// sentinel name the confirm-time injection depends on.
+	sentinel := "oracle://scott:__PWD_oracle__@127.0.0.1:1521/XEPDB1"
+	if got := safeSlotDSN(sentinel); got != sentinel {
+		t.Errorf("sentinel DSN must pass through, got %q", got)
+	}
+	// Secret-free opaque DSNs (file paths) stay untouched.
+	if got := safeSlotDSN("/data/app.db"); got != "/data/app.db" {
+		t.Errorf("file-path DSN must stay verbatim, got %q", got)
+	}
+}
+
+// TestMaskYAMLDsnLines: protocol-violating plaintext passwords inside a dsn
+// value must be masked in the stored/echoed draft, while sentinel DSNs stay
+// verbatim (confirm-time InjectCredentials depends on the sentinel name).
+func TestMaskYAMLDsnLines(t *testing.T) {
+	y := "source:\n  type: mysql\n  dsn: root:plainpw@tcp(127.0.0.1:3306)/shop\n" +
+		"  password: plainpw2\ntarget:\n  type: oracle\n  dsn: oracle://scott:__PWD_oracle__@db:1521/ORCL\n"
+	got := maskYAML(y, nil)
+	if strings.Contains(got, "plainpw") {
+		t.Errorf("plaintext password survived masking:\n%s", got)
+	}
+	if !strings.Contains(got, "root:******@tcp") {
+		t.Errorf("dsn password not masked:\n%s", got)
+	}
+	if !strings.Contains(got, "__PWD_oracle__") {
+		t.Errorf("sentinel DSN must be preserved verbatim:\n%s", got)
 	}
 }

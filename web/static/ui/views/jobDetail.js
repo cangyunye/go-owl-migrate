@@ -304,4 +304,7 @@ export function render(root /*Element*/, params) {
         if (info) info.innerHTML = '<span class="st-fail">✗ 加载失败：' + escapeHtml(e && e.message || String(e)) + '</span>';
         window.toast.err('任务加载失败', e && e.message || '');
     });
+
+    // Router cleanup hook: navigating away must stop the 2s poller + socket.
+    return function cleanup() { stopLive(); };
 }

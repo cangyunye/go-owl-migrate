@@ -133,3 +133,51 @@ func TestScenarioExportFormatAndTruncateToggle(t *testing.T) {
 		t.Errorf("ExtractFormValues truncate_before = %q, want false", fv["truncate_before"])
 	}
 }
+
+// Regression: a plain migrate config round-tripped through the web form used
+// to (a) grow a fully-populated online: block out of ApplyDefaults-filled
+// base values, and (b) silently drop advanced knobs (export.csv, batch
+// page_size, import.data_transforms, DDL switches) the form does not model.
+func TestMergeScenarioConfig_NoOnlineBleedAndKeepsAdvancedFields(t *testing.T) {
+	base := &config.Config{
+		Source: config.DBConfig{Type: "mysql", DSN: "u:p@tcp(127.0.0.1:3306)/shop"},
+		Export: config.ExportConfig{
+			CSV:    config.ExportCSVConfig{Delimiter: ";", Encoding: "gbk"},
+			Batch:  config.BatchConfig{Method: "keyset", PageSize: 8000},
+			Tables: config.TableListConfig{Exclude: config.TableExcludeConfig{Glob: []string{"tmp_*"}}},
+		},
+		Import: config.ImportConfig{
+			DataTransforms: config.DataTransforms{DatetimeFormat: "yyyyMMddHHmmss", TrimStrings: true},
+		},
+		DDL: config.DDLConfig{IncludeDrop: true, BooleanMapping: map[string]bool{"Y": true, "N": false}},
+	}
+	base.ApplyDefaults() // mirrors the serve-side active config
+
+	cfg, err := MergeScenarioConfig(base, "migrate", map[string]string{
+		"source_type": "mysql",
+		"source_dsn":  "u:p@tcp(127.0.0.1:3306)/shop",
+		"target_type": "postgres",
+		"tables":      "*",
+	})
+	if err != nil {
+		t.Fatalf("MergeScenarioConfig: %v", err)
+	}
+	if !cfg.Online.IsZero() {
+		t.Errorf("plain migrate config grew an online section: %+v", cfg.Online)
+	}
+	if cfg.Export.CSV.Delimiter != ";" || cfg.Export.CSV.Encoding != "gbk" {
+		t.Errorf("export.csv dropped: %+v", cfg.Export.CSV)
+	}
+	if cfg.Export.Batch.PageSize != 8000 || cfg.Export.Batch.Method != "keyset" {
+		t.Errorf("export.batch dropped: %+v", cfg.Export.Batch)
+	}
+	if !cfg.Export.Tables.Exclude.IsZero() == false && len(cfg.Export.Tables.Exclude.Glob) != 1 {
+		t.Errorf("export.tables.exclude dropped: %+v", cfg.Export.Tables.Exclude)
+	}
+	if cfg.Import.DataTransforms.DatetimeFormat != "yyyyMMddHHmmss" || !cfg.Import.DataTransforms.TrimStrings {
+		t.Errorf("import.data_transforms dropped: %+v", cfg.Import.DataTransforms)
+	}
+	if !cfg.DDL.IncludeDrop || len(cfg.DDL.BooleanMapping) != 2 {
+		t.Errorf("advanced DDL switches dropped: %+v", cfg.DDL)
+	}
+}

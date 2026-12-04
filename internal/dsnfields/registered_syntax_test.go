@@ -1,6 +1,9 @@
 package dsnfields
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRegisteredSyntaxes(t *testing.T) {
 	RegisterSyntaxes(map[string]string{
@@ -58,5 +61,23 @@ func TestRegisteredSyntaxes(t *testing.T) {
 	}
 	if f4.Host != "h" { // pg-kv 默认语法
 		t.Fatalf("unregistered syntax must fall back to built-in inference: %+v", f4)
+	}
+}
+
+// Regression: building a structured DSN for a freshly registered url-syntax
+// type used to require "a previously parsed DSN" (the scheme cache is filled
+// only by Decompose) — so creating a datasource from the driver wizard failed
+// with "host and a previously parsed DSN are required". The scheme now falls
+// back to the type name.
+func TestBuildWithoutDecomposeUsesTypeNameScheme(t *testing.T) {
+	RegisterSyntaxes(map[string]string{"mycustomdb": SyntaxURL})
+	got, err := Build("mycustomdb", Fields{
+		Host: "db.example", Port: "5432", Username: "scott", Password: "", Database: "app",
+	}, "")
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.HasPrefix(got, "mycustomdb://") || !strings.Contains(got, "db.example:5432") {
+		t.Errorf("Build = %q, want mycustomdb://…@db.example:5432/app", got)
 	}
 }

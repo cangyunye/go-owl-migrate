@@ -3,7 +3,6 @@ package exporter
 import (
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -639,14 +638,27 @@ func (e *Exporter) fetchBatch(ctx context.Context, tbl *md.TableDef, columns []C
 	if len(results) > 0 && len(pkCols) > 0 {
 		lastRow := results[len(results)-1]
 		newLast = make([]any, len(pkCols))
-		// Find PK column positions in the column list
+		// The result row mirrors sqlNames (the SELECT list order), so locate
+		// each PK by its source DB name — matching against columns (the
+		// projected/renamed output names) silently breaks keyset pagination
+		// when a PK column is renamed: newLast stays nil, the next batch
+		// filters `pk > NULL` to zero rows and the export stops after the
+		// first page without an error. Fail loudly instead of truncating.
 		for i, pkName := range pkCols {
-			for j, col := range columns {
-				if strings.EqualFold(col.Name, pkName) {
-					newLast[i] = lastRow[j]
+			resolved := resolvePK(pkName)
+			idx := -1
+			for j, n := range sqlNames {
+				if strings.EqualFold(n, resolved) {
+					idx = j
 					break
 				}
 			}
+			if idx < 0 {
+				return nil, nil, fmt.Errorf(
+					"table %s.%s: 主键列 %q 不在导出列列表中，无法继续键集分页；请检查列投影/改名配置（include 需包含主键列）",
+					tbl.TableSchema, tbl.TableName, pkName)
+			}
+			newLast[i] = lastRow[idx]
 		}
 	}
 
@@ -749,53 +761,6 @@ func (e *Exporter) buildOracleLegacyQuery(selectList, from string, colNames, quo
 	return fmt.Sprintf("SELECT %s FROM (%s) WHERE ROWNUM <= %d", selectList, inner, n)
 }
 
-func (e *Exporter) rowToCSV(row []any, columns []ColumnInfo) string {
-	vals := make([]string, len(row))
-	for i, v := range row {
-		vals[i] = e.formatCSVValue(v, columns[i])
-	}
-	return e.csvLine(vals)
-}
-
-func (e *Exporter) formatCSVValue(v any, col ColumnInfo) string {
-	if v == nil {
-		return e.cfg.CSVNullRep
-	}
-
-	var s string
-	switch t := v.(type) {
-	case []byte:
-		if isBinaryType(col.TypeName) {
-			s = hex.EncodeToString(t)
-		} else {
-			s = string(t)
-		}
-	case time.Time:
-		s = t.Format("20060102150405")
-	case string:
-		s = t
-	default:
-		s = fmt.Sprintf("%v", v)
-	}
-
-	// RFC 4180: quote if contains delimiter, quote char, or newline
-	needsQuote := strings.Contains(s, e.cfg.CSVDelimiter) ||
-		strings.Contains(s, e.cfg.CSVQuoteChar) ||
-		strings.Contains(s, "\n") ||
-		strings.Contains(s, "\r")
-
-	if needsQuote {
-		q := e.cfg.CSVQuoteChar
-		s = q + strings.ReplaceAll(s, q, q+q) + q
-	}
-
-	return s
-}
-
-func (e *Exporter) csvLine(vals []string) string {
-	return strings.Join(vals, e.cfg.CSVDelimiter) + e.cfg.CSVLineTerminator
-}
-
 func isBinaryType(typeName string) bool {
 	switch strings.ToUpper(strings.TrimSpace(typeName)) {
 	case "BLOB", "BYTEA", "RAW", "BINARY", "VARBINARY":
@@ -804,14 +769,6 @@ func isBinaryType(typeName string) bool {
 		return false
 	}
 }
-
-// QuoteStyle determines identifier quoting for different databases.
-type QuoteStyle int
-
-const (
-	QuoteBacktick QuoteStyle = iota // MySQL: `name`
-	QuoteDouble                     // Oracle/PG: "name"
-)
 
 // quoteIdent quotes an identifier for SQL.
 func (e *Exporter) quoteIdent(name string) string {

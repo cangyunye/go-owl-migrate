@@ -59,11 +59,14 @@ func (s *Server) handleBuildScenarioConfig(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Masked-echo round trip: read endpoints hand the form masked DSNs, so a
+	// value the user did not edit comes back carrying the display mask. Resolve
+	// it back to the stored DSN instead of persisting the literal mask.
+	restoreMaskedDSNs(cfg, baseCfg, req.Values)
 
 	// Resolve any server-side data-source references in the DSN fields. A value
 	// of "datasource:<name>" is replaced with the decrypted DSN, so the stored
-	// password never has to round-trip through the browser. The set of resolved
-	// fields is returned so read endpoints can mask them in the preview.
+	// password never has to round-trip through the browser.
 	resolved := s.resolveDSRefs(w, cfg, req.Values)
 	if resolved == nil {
 		return
@@ -99,7 +102,10 @@ func (s *Server) handleBuildScenarioConfig(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if err := os.WriteFile(libPath, libYAML, 0644); err != nil {
+		// The library copy holds the resolved (decrypted) DSN by design — it is
+		// a ready-to-run config. Keep it owner-only so other local users cannot
+		// read the password.
+		if err := os.WriteFile(libPath, libYAML, 0600); err != nil {
 			writeError(w, http.StatusInternalServerError, "save to library: "+err.Error())
 			return
 		}
@@ -111,32 +117,53 @@ func (s *Server) handleBuildScenarioConfig(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	maskResolvedFields(out, resolved)
-	var yamlBytes []byte
-	if len(resolved) > 0 {
-		// A data-source password was resolved server-side: republish the YAML
-		// from the masked map so the browser preview never sees the secret.
-		yamlBytes, err = yaml.Marshal(out)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	} else {
-		yamlBytes, err = yaml.Marshal(cfg)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	// Browser-facing response: mask every DSN password (both data-source
+	// resolutions and hand-typed DSNs) so neither the preview nor a later
+	// form refill ever holds the plaintext.
+	maskConfigMapDSNs(out)
+	yamlBytes, err := yaml.Marshal(cfg)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"scenario":      name,
 		"config":        out,
-		"yaml":          string(yamlBytes),
+		"yaml":          maskConfigYAML(string(yamlBytes)),
 		"saved":         req.Save,
 		"library_saved": librarySaved,
 		"path":          s.configPath,
 	})
+}
+
+// restoreMaskedDSNs replaces DSN values that came back from a masked read
+// endpoint (password replaced by the display mask and not edited since) with
+// the config they were masked from, so saving a form that round-tripped
+// through the browser never persists the literal mask. Unrecognized masked
+// values (no stored counterpart) are left as-is; config validation will
+// reject them rather than silently connecting with a broken DSN.
+func restoreMaskedDSNs(cfg, base *config.Config, values map[string]string) {
+	if base == nil {
+		return
+	}
+	pairs := []struct {
+		key     string
+		cur     *string
+		baseDSN string
+	}{
+		{"source_dsn", &cfg.Source.DSN, base.Source.DSN},
+		{"target_dsn", &cfg.Target.DSN, base.Target.DSN},
+	}
+	for _, p := range pairs {
+		submitted, ok := values[p.key]
+		if !ok || !isMaskedDSN(submitted) {
+			continue
+		}
+		if submitted == config.MaskDSN(p.baseDSN) {
+			*p.cur = p.baseDSN
+		}
+	}
 }
 
 // resolveDSRefs substitutes "datasource:<name>" DSN values with the stored
@@ -179,28 +206,4 @@ func (s *Server) resolveDSRefs(w http.ResponseWriter, cfg *config.Config, values
 		resolved[field.key] = true
 	}
 	return resolved
-}
-
-// maskResolvedFields replaces any DSN that was resolved from a data-source
-// reference with a masked value so the live preview never leaks the password.
-func maskResolvedFields(m map[string]any, resolved map[string]bool) {
-	if len(resolved) == 0 {
-		return
-	}
-	for _, sec := range []struct {
-		section string
-		key     string
-	}{{"source", "source_dsn"}, {"target", "target_dsn"}} {
-		if !resolved[sec.key] {
-			continue
-		}
-		s, _ := m[sec.section].(map[string]any)
-		if s == nil {
-			continue
-		}
-		d, _ := s["dsn"].(string)
-		if d != "" {
-			s["dsn"] = config.MaskDSN(d)
-		}
-	}
 }

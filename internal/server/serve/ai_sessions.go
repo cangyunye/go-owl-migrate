@@ -305,15 +305,13 @@ func (s *Server) handleApplyAISession(w http.ResponseWriter, r *http.Request) {
 // activateConfigYAML validates and activates a full config YAML (same path
 // as confirm). Writes the error response and returns it on failure.
 func (s *Server) activateConfigYAML(w http.ResponseWriter, yamlText string) error {
-	tmp, err := os.CreateTemp("", "owl-apply-*.yaml")
+	tmpPath, err := writeTempConfigYAML(yamlText)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return err
 	}
-	tmp.WriteString(yamlText)
-	tmp.Close()
-	cfg, loadErr := config.Load(tmp.Name())
-	os.Remove(tmp.Name())
+	defer os.Remove(tmpPath)
+	cfg, loadErr := config.Load(tmpPath)
 	if loadErr != nil {
 		writeError(w, http.StatusConflict, "配置未通过校验，已拒绝激活: "+loadErr.Error())
 		return loadErr

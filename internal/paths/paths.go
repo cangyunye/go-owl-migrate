@@ -21,10 +21,14 @@ func Home() string {
 	}
 	home, err := homeDirFunc()
 	if err != nil || home == "" {
-		home = "/tmp"
+		// os.UserHomeDir failed. Falling back to a shared, predictable /tmp
+		// path would place the credential stores (datasources, AI keys,
+		// profiles) where other local users can read or pre-create them via a
+		// symlink — refuse instead of silently degrading security.
+		return ""
 	}
 	dir := filepath.Join(home, ".owl", "migrate")
-	os.MkdirAll(dir, 0755)
+	os.MkdirAll(dir, 0700)
 	return dir
 }
 

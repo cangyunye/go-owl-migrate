@@ -1,6 +1,9 @@
 package metadata
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func sampleTable() *TableDef {
 	return &TableDef{
@@ -19,7 +22,8 @@ func sampleTable() *TableDef {
 }
 
 func TestProjectTableOrderAndRename(t *testing.T) {
-	projected, err := ProjectTable(sampleTable(),
+	orig := sampleTable()
+	projected, err := ProjectTable(orig,
 		[]string{"empno", "sal", "ename"}, // 顺序由配置决定
 		map[string]string{"SAL": "salary"})
 	if err != nil {
@@ -81,5 +85,42 @@ func TestProjectTablePKRename(t *testing.T) {
 	}
 	if projected.PrimaryKeys[0].ColumnName != "emp_id" {
 		t.Errorf("renamed pk = %s", projected.PrimaryKeys[0].ColumnName)
+	}
+}
+
+func TestProjectTableNilInput(t *testing.T) {
+	if _, err := ProjectTable(nil, nil, nil); err == nil {
+		t.Error("nil table must error, not panic")
+	}
+}
+
+// Renames collide on one output name → duplicate columns; include duplicates
+// likewise. Both must error instead of producing identically named columns.
+func TestProjectTableDuplicateOutputRejected(t *testing.T) {
+	if _, err := ProjectTable(sampleTable(), []string{"empno", "empno"}, nil); err == nil {
+		t.Error("duplicate include entry must error")
+	}
+	if _, err := ProjectTable(sampleTable(), nil, map[string]string{"sal": "x", "ename": "X"}); err == nil {
+		t.Error("rename collision on output name must error")
+	}
+}
+
+// Indexes and FKs referencing a column dropped by include are dropped with it.
+func TestProjectTableDropsIndexForDroppedColumn(t *testing.T) {
+	projected, err := ProjectTable(sampleTable(), []string{"empno", "sal"}, nil)
+	if err != nil {
+		t.Fatalf("ProjectTable: %v", err)
+	}
+	for _, idx := range projected.Indexes {
+		if strings.EqualFold(idx.ColumnName, "DEPTNO") {
+			t.Errorf("index on dropped column survived projection: %+v", idx)
+		}
+	}
+	// IX_SAL is on a surviving column: it stays.
+	if len(projected.Indexes) != 1 || projected.Indexes[0].IndexName != "IX_SAL" {
+		t.Errorf("indexes = %+v, want only IX_SAL", projected.Indexes)
+	}
+	if len(projected.ForeignKeys) != 0 {
+		t.Errorf("fk on dropped column survived projection: %+v", projected.ForeignKeys)
 	}
 }

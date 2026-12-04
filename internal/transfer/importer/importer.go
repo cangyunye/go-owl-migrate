@@ -54,10 +54,10 @@ type Config struct {
 	ErrorPolicy                  string // skip_row/stop/log_only
 	MaxErrors                    int
 	// UseCopy enables the PostgreSQL COPY fast path for PG-family targets.
-	UseCopy                  bool
-	MaxWorkers               int
-	RespectForeignKeys       bool
-	DateTimeFormat           string
+	UseCopy            bool
+	MaxWorkers         int
+	RespectForeignKeys bool
+	DateTimeFormat     string
 	// ColumnDatetimeFormats overrides DateTimeFormat per column
 	// ("SCHEMA.TABLE.COLUMN", case-insensitive), same compact templates.
 	ColumnDatetimeFormats    map[string]string // e.g. "yyyyMMddHHmmss"

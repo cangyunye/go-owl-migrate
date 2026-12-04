@@ -13,8 +13,19 @@ func TestMaskDSN(t *testing.T) {
 		{"mysql native", "scott:tiger@tcp(127.0.0.1:3306)/app", "scott:******@tcp(127.0.0.1:3306)/app"},
 		{"mysql native, password with slash", "scott:my/pass@tcp(127.0.0.1:3306)/app", "scott:******@tcp(127.0.0.1:3306)/app"},
 		{"url without password", "postgres://scott@db.example:5432/app", "postgres://scott@db.example:5432/app"},
+		{"pg-kv", "host=127.0.0.1 port=5432 user=postgres password=secret dbname=mydb sslmode=disable",
+			"host=127.0.0.1 port=5432 user=postgres password=****** dbname=mydb sslmode=disable"},
+		{"pg-kv quoted", `host=db password="s3cr3t pass" dbname=app`, `host=db password="******" dbname=app`},
+		{"pg-kv pwd key", "host=db pwd=plain dbname=app", "host=db pwd=****** dbname=app"},
+		{"pg-kv Password key", "host=db Password=topsecret dbname=app", "host=db Password=****** dbname=app"},
+		{"pg-kv password at end", "host=db user=app password=tail", "host=db user=app password=******"},
+		{"kv semicolon", "host=db;port=5432;password=secret;dbname=app", "host=db;port=5432;password=******;dbname=app"},
+		{"kv no password", "host=db;port=5432;dbname=app", "host=db;port=5432;dbname=app"},
+		{"kv adjacent key not matched", "host=db;sslpassword=x;port=1", "host=db;sslpassword=x;port=1"},
+		{"url query with @ in params", "postgres://scott:tiger@db.example:5432/app?email=a@b.com", "postgres://scott:******@db.example:5432/app?email=a@b.com"},
 		{"empty", "", ""},
 		{"unrecognized", "some-host:1521", "some-host:1521"},
+		{"unrecognized with password-ish token", "totally opaque string", "totally opaque string"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,6 +45,12 @@ func TestReplaceDSNPassword(t *testing.T) {
 	}{
 		{"url-form", "oracle://scott:tiger@127.0.0.1:1521/XEPDB1", "__PWD_oracle__", "oracle://scott:__PWD_oracle__@127.0.0.1:1521/XEPDB1"},
 		{"mysql-native", "root:root123456@tcp(127.0.0.1:3306)/shop", "__PWD_mysql__", "root:__PWD_mysql__@tcp(127.0.0.1:3306)/shop"},
+		{"pg-kv", "host=127.0.0.1 port=5432 user=postgres password=secret dbname=mydb", "__PWD_pg__",
+			"host=127.0.0.1 port=5432 user=postgres password=__PWD_pg__ dbname=mydb"},
+		{"kv", "host=db;port=5432;password=secret;dbname=app", "__PWD_kv__",
+			"host=db;port=5432;password=__PWD_kv__;dbname=app"},
+		{"pg-kv quoted", `host=db password='p@ss word' dbname=app`, "__PWD_q__",
+			`host=db password='__PWD_q__' dbname=app`},
 	}
 	for _, c := range cases {
 		if got := ReplaceDSNPassword(c.dsn, c.repl); got != c.want {

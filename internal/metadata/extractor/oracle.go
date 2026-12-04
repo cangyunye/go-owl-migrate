@@ -1,6 +1,7 @@
 package extractor
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"regexp"
@@ -98,8 +99,8 @@ func (v oracleVersion) atLeast(major, minor, patch int) bool {
 
 // queryVersion reads the first banner line from v$version (available in both
 // native Oracle and OceanBase Oracle-compatible tenants) and parses it.
-func (q OracleMetadataQuerier) queryVersion(db *sql.DB) (oracleVersion, bool) {
-	rows, err := db.Query("SELECT banner FROM v$version WHERE ROWNUM = 1")
+func (q OracleMetadataQuerier) queryVersion(ctx context.Context, db *sql.DB) (oracleVersion, bool) {
+	rows, err := db.QueryContext(ctx, "SELECT banner FROM v$version WHERE ROWNUM = 1")
 	if err != nil {
 		return oracleVersion{}, false
 	}
@@ -304,7 +305,7 @@ func (q DamengQuerier) QueryPackageBodies(db *sql.DB, schema string) ([]*md.Pack
 
 // enrichOraclePartitions reconstructs PARTITION BY definitions (best-effort:
 // INTERVAL clauses and subpartitions are not rebuilt).
-func enrichOraclePartitions(db *sql.DB, schema string, tables []*md.TableDef, q OracleMetadataQuerier) {
+func enrichOraclePartitions(ctx context.Context, db *sql.DB, schema string, tables []*md.TableDef, q OracleMetadataQuerier) {
 	if len(tables) == 0 {
 		return
 	}
@@ -313,7 +314,7 @@ func enrichOraclePartitions(db *sql.DB, schema string, tables []*md.TableDef, q 
 		byName[t.TableName] = t
 	}
 
-	rows, err := db.Query(q.bind(`
+	rows, err := db.QueryContext(ctx, q.bind(`
 		SELECT pt.table_name, pt.partitioning_type, pt.partition_count,
 			LISTAGG(kc.column_name, ', ') WITHIN GROUP (ORDER BY kc.column_position) AS key_cols
 		FROM all_part_tables pt
@@ -348,11 +349,11 @@ func enrichOraclePartitions(db *sql.DB, schema string, tables []*md.TableDef, q 
 			continue
 		}
 		tbl.Partitioned = "YES"
-		tbl.PartitionInfo = buildOraclePartitionClause(db, schema, q, tableName, meta.pType, meta.count, meta.keyCols)
+		tbl.PartitionInfo = buildOraclePartitionClause(ctx, db, schema, q, tableName, meta.pType, meta.count, meta.keyCols)
 	}
 }
 
-func buildOraclePartitionClause(db *sql.DB, schema string, q OracleMetadataQuerier, table, pType string, count int, keyCols string) string {
+func buildOraclePartitionClause(ctx context.Context, db *sql.DB, schema string, q OracleMetadataQuerier, table, pType string, count int, keyCols string) string {
 	switch pType {
 	case "HASH", "SYSTEM":
 		if keyCols == "" {
@@ -364,7 +365,7 @@ func buildOraclePartitionClause(db *sql.DB, schema string, q OracleMetadataQueri
 		if pType == "LIST" {
 			verb = "VALUES"
 		}
-		rows, err := db.Query(q.bind(`
+		rows, err := db.QueryContext(ctx, q.bind(`
 			SELECT partition_name, high_value
 			FROM all_tab_partitions
 			WHERE table_owner = UPPER(:1) AND table_name = :2
@@ -415,9 +416,9 @@ func seqInt(s string) int {
 }
 
 // oracleObjectDDL fetches full DDL via DBMS_METADATA (comments included).
-func oracleObjectDDL(db *sql.DB, q OracleMetadataQuerier, objectType, name, schema string) (string, error) {
+func oracleObjectDDL(ctx context.Context, db *sql.DB, q OracleMetadataQuerier, objectType, name, schema string) (string, error) {
 	var ddl string
-	err := db.QueryRow(q.bind(`SELECT DBMS_METADATA.GET_DDL(:1, :2, :3) FROM DUAL`),
+	err := db.QueryRowContext(ctx, q.bind(`SELECT DBMS_METADATA.GET_DDL(:1, :2, :3) FROM DUAL`),
 		objectType, name, strings.ToUpper(schema)).Scan(&ddl)
 	if err != nil {
 		return "", err
@@ -426,8 +427,8 @@ func oracleObjectDDL(db *sql.DB, q OracleMetadataQuerier, objectType, name, sche
 }
 
 // oracleSourceText aggregates all_source lines for one object.
-func oracleSourceText(db *sql.DB, q OracleMetadataQuerier, schema, name, objectType string) (string, error) {
-	rows, err := db.Query(q.bind(`
+func oracleSourceText(ctx context.Context, db *sql.DB, q OracleMetadataQuerier, schema, name, objectType string) (string, error) {
+	rows, err := db.QueryContext(ctx, q.bind(`
 		SELECT text
 		FROM all_source
 		WHERE owner = UPPER(:1) AND name = :2 AND UPPER(type) = UPPER(:3)
@@ -447,9 +448,9 @@ func oracleSourceText(db *sql.DB, q OracleMetadataQuerier, schema, name, objectT
 	return b.String(), rows.Err()
 }
 
-func oracleFunctionReturnType(db *sql.DB, q OracleMetadataQuerier, schema, name string) string {
+func oracleFunctionReturnType(ctx context.Context, db *sql.DB, q OracleMetadataQuerier, schema, name string) string {
 	var dataType string
-	err := db.QueryRow(q.bind(`
+	err := db.QueryRowContext(ctx, q.bind(`
 		SELECT data_type
 		FROM all_arguments
 		WHERE owner = UPPER(:1) AND object_name = :2 AND position = 0 AND data_level = 0`),

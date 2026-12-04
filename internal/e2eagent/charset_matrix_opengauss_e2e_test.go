@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
 	"github.com/cangyunye/go-owl-migrate/internal/config"
 	"github.com/cangyunye/go-owl-migrate/internal/dbconn"
 	"github.com/cangyunye/go-owl-migrate/internal/dsnfields"
+	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
 	"github.com/cangyunye/go-owl-migrate/internal/transfer/exporter"
 	"github.com/cangyunye/go-owl-migrate/internal/transfer/importer"
 	"github.com/cangyunye/owljdbc"
@@ -100,9 +100,6 @@ func ogAgentConfig(t *testing.T, dsn, sidecarJar, driverJar string) owljdbc.Conf
 		AgentJar:    sidecarJar,
 	}
 }
-
-
-
 
 func TestE2E_CharsetMatrixOpenGauss(t *testing.T) {
 	adminDSN := ogAdminDSN(t)
@@ -216,14 +213,14 @@ func TestE2E_CharsetMatrixOpenGauss(t *testing.T) {
 				}
 				impRes, err := importer.New(tgtDB, importer.Config{
 					SourceDir: dir, CSVDelimiter: ",", CSVNullMarker: "\\N",
-					NullIf: []string{"NULL", "null", "\\N"},
+					NullIf:         []string{"NULL", "null", "\\N"},
 					CommitInterval: 100, ErrorPolicy: "stop",
 					MaxWorkers: 1, TargetDBType: "postgres",
 					// exporter 对 time.Time 输出紧凑格式（20060102150405），
 					// importer 需显式声明同款解析格式（默认集不含它）。
-					DateTimeFormat: "yyyyMMddHHmmss",
+					DateTimeFormat:    "yyyyMMddHHmmss",
 					PlaceholderFamily: tgtPh,
-					TruncateBefore: true,
+					TruncateBefore:    true,
 				}).ImportTables(context.Background(), []*md.TableDef{tblDef("public")},
 					map[string]string{"public": "public"})
 				if err != nil {

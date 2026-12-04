@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"mime/multipart"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cangyunye/go-owl-migrate/internal/config"
+	"github.com/cangyunye/go-owl-migrate/internal/paths"
 )
 
 func TestProfilesAndIRSchemaAPI(t *testing.T) {
@@ -102,12 +104,26 @@ func TestAgentJarsUploadValidationAndSettings(t *testing.T) {
 	srv := NewServer(Config{})
 	h := srv.Handler()
 
-	// Save agent settings
+	// A jars_dir outside the managed directory is refused on the Web surface
+	// (it would otherwise let a client retarget uploads/deletes/agent-jar
+	// downloads at arbitrary host paths). Custom locations belong in
+	// agent.yaml, edited offline.
 	jarsDir := filepath.Join(home, "myjars")
 	settingsBody, _ := json.Marshal(map[string]string{
 		"jars_dir": jarsDir,
 	})
 	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/agent/settings", bytes.NewReader(settingsBody)))
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("PUT /agent/settings with custom dir = %d, want 403: %s", rr.Code, rr.Body.String())
+	}
+
+	// The managed default dir works and upload/delete stay functional.
+	managedDir := paths.JarsDir()
+	settingsBody, _ = json.Marshal(map[string]string{
+		"jars_dir": managedDir,
+	})
+	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/agent/settings", bytes.NewReader(settingsBody)))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PUT /agent/settings = %d: %s", rr.Code, rr.Body.String())
@@ -134,9 +150,19 @@ func TestAgentJarsUploadValidationAndSettings(t *testing.T) {
 	if r := upload("fake.jar", []byte("NOT_A_ZIP_FILE")); r.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for invalid magic header, got %d", r.Code)
 	}
-	// Accept valid .jar (ZIP PK magic)
-	if r := upload("goldendb-jdbc-1.0.jar", []byte("PK\x03\x04valid-zip-bytes")); r.Code != http.StatusOK {
+	// Accept a structurally valid .jar (the handler now verifies the ZIP
+	// central directory, not just the PK magic bytes)
+	var jarBuf bytes.Buffer
+	zw := zip.NewWriter(&jarBuf)
+	_, _ = zw.Create("META-INF/MANIFEST.MF")
+	_ = zw.Close()
+	if r := upload("goldendb-jdbc-1.0.jar", jarBuf.Bytes()); r.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid jar upload, got %d: %s", r.Code, r.Body.String())
+	}
+	// A PK-magic header over garbage (truncated upload) is rejected instead of
+	// silently committing a broken JAR.
+	if r := upload("truncated.jar", []byte("PK\x03\x04valid-zip-bytes")); r.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for non-zip content, got %d", r.Code)
 	}
 
 	// List jars and confirm matched_types includes goldendb-oracle

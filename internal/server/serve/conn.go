@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -168,9 +169,33 @@ func (s *Server) handleTestConn(w http.ResponseWriter, r *http.Request) {
 		Channel        string `json:"channel"`        // auto | native | agent
 		CompatMode     string `json:"compat_mode"`    // mysql | oracle
 		AgentJarsDir   string `json:"agent_jars_dir"` // optional unsaved form override
+		// Fields + EditName implement the edit form's "leave password blank to
+		// keep it": structured form fields are tested as-is, with the blank
+		// password recovered from the named data source server-side — instead
+		// of silently testing the stored DSN and reporting success for values
+		// the user just changed.
+		Fields   *dsnfields.Fields `json:"fields"`
+		EditName string            `json:"edit_name"`
 	}
 	if !decodeJSON(w, r, &req, maxBodyBytes) {
 		return
+	}
+	if req.Fields != nil {
+		merged := *req.Fields
+		if merged.Password == "" && strings.TrimSpace(req.EditName) != "" {
+			old, err := s.datasourcePasswordFor(strings.TrimSpace(req.EditName))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "data source: "+err.Error())
+				return
+			}
+			merged.Password = old
+		}
+		built, berr := dsnfields.Build(req.Type, merged, "")
+		if berr != nil {
+			writeError(w, http.StatusBadRequest, "build dsn: "+berr.Error())
+			return
+		}
+		req.DSN = built
 	}
 	if req.Type == "" || req.DSN == "" {
 		writeError(w, http.StatusBadRequest, "type and dsn are required")
@@ -279,6 +304,24 @@ func (s *Server) resolveDSNRefFull(raw string) (dsn, schema, channel, compatMode
 		return "", "", "", "", "", err
 	}
 	return rec.DSN, rec.Schema, rec.Channel, rec.CompatMode, rec.AgentJarsDir, nil
+}
+
+// datasourcePasswordFor recovers the stored password of a data source so an
+// edit-form test can fill the blank password server-side (the browser never
+// sees it).
+func (s *Server) datasourcePasswordFor(name string) (string, error) {
+	_, _, dsn, _, _, err := s.resolveDSNRefFull(name)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(dsn) == "" {
+		return "", fmt.Errorf("data source %q not found", name)
+	}
+	f, err := dsnfields.Decompose("", dsn)
+	if err != nil {
+		return "", fmt.Errorf("parse stored DSN: %w", err)
+	}
+	return f.Password, nil
 }
 
 func connErrorHint(dbType, channel string, err error) string {

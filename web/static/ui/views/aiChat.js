@@ -18,7 +18,6 @@ import { openProviderModal } from '../aiProviderModal.js';
 let aiSessionID = null;
 let aiPlan = null; // {session_id, plan_id}
 let aiCredSlots = [];
-let histTimer = null;
 
 const SLOT_LABELS = {
     '__PWD_mysql__': 'MySQL 密码',
@@ -49,7 +48,6 @@ function loadStoredSession() {
 }
 
 export async function render(root /*Element*/) {
-    if (histTimer) { clearInterval(histTimer); histTimer = null; }
 
     root.innerHTML = ''
         + '<div class="page-head reveal" style="--i:0">'
@@ -681,8 +679,10 @@ export async function render(root /*Element*/) {
     fetchHistory(true);
 
     restoreSession();
-    t_revealCleanup(root);
-}
 
-/* render 离开时清理定时器（router 会重开视图；这里防泄漏） */
-function t_revealCleanup(root) { /* histTimer cleared at next render */ }
+    // Router cleanup hook: drop the history-search debounce timer so leaving
+    // /ai doesn't fire one last fetchHistory against a detached DOM.
+    return function cleanup() {
+        if (histSearchTimer) { clearTimeout(histSearchTimer); histSearchTimer = null; }
+    };
+}

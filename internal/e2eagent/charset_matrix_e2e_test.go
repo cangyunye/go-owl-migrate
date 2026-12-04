@@ -265,7 +265,7 @@ func TestE2E_CharsetMatrixMySQL(t *testing.T) {
 
 						impRes, err := importer.New(tgtDB, importer.Config{
 							SourceDir: dir, CSVDelimiter: ",", CSVNullMarker: "\\N",
-							NullIf: []string{"NULL", "null", "\\N"},
+							NullIf:         []string{"NULL", "null", "\\N"},
 							CommitInterval: 100, ErrorPolicy: "stop",
 							MaxWorkers: 1, TargetDBType: "mysql",
 							PlaceholderFamily: "qmark",
@@ -373,7 +373,7 @@ func TestE2E_CharsetMatrixMySQLUnsupportedRune(t *testing.T) {
 			}
 			impRes, err := importer.New(tgtDB, importer.Config{
 				SourceDir: dir, CSVDelimiter: ",", CSVNullMarker: "\\N",
-				NullIf: []string{"NULL", "null", "\\N"},
+				NullIf:         []string{"NULL", "null", "\\N"},
 				CommitInterval: 100, ErrorPolicy: "stop",
 				MaxWorkers: 1, TargetDBType: "mysql",
 				PlaceholderFamily: "qmark",
@@ -518,7 +518,7 @@ func TestE2E_CharsetMatrixOceanBaseMySQL(t *testing.T) {
 						}
 						impRes, err := importer.New(tgtDB, importer.Config{
 							SourceDir: dir, CSVDelimiter: ",", CSVNullMarker: "\\N",
-							NullIf: []string{"NULL", "null", "\\N"},
+							NullIf:         []string{"NULL", "null", "\\N"},
 							CommitInterval: 100, ErrorPolicy: "stop",
 							MaxWorkers: 1, TargetDBType: "mysql",
 							PlaceholderFamily: "qmark",

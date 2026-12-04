@@ -48,8 +48,28 @@ func TestCurrentConfig_SurvivesRestart(t *testing.T) {
 	if resp.Scenario != "migrate" {
 		t.Errorf("scenario = %q, want migrate", resp.Scenario)
 	}
-	if resp.Values["source_dsn"] != "u:p@tcp(127.0.0.1:3306)/db" {
-		t.Errorf("source_dsn = %q", resp.Values["source_dsn"])
+	// The browser only ever holds masked DSNs (ADR-0002): the stored plaintext
+	// password must not reach the values or the YAML preview.
+	if got := resp.Values["source_dsn"]; !strings.Contains(got, "******") || strings.Contains(got, "p@tcp") {
+		t.Errorf("source_dsn not masked: %q", got)
+	}
+
+	// Masked round trip: resubmitting the echoed (masked) values must restore
+	// the stored DSN server-side, not persist the literal mask.
+	w3 := doJSON(t, srv2, "POST", "/api/v1/scenarios/migrate/build",
+		`{"values":{"source_type":"mysql","source_dsn":"`+resp.Values["source_dsn"]+`","target_type":"postgres"},"save":true}`)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("round-trip build status = %d, body = %s", w3.Code, w3.Body.String())
+	}
+	saved, rerr := os.ReadFile(cfgPath)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if !strings.Contains(string(saved), "u:p@tcp(127.0.0.1:3306)/db") {
+		t.Errorf("masked round trip corrupted the stored DSN:\n%s", saved)
+	}
+	if strings.Contains(string(saved), "******") {
+		t.Errorf("display mask persisted into the config file:\n%s", saved)
 	}
 }
 

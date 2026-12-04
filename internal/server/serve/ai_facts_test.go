@@ -99,7 +99,9 @@ func TestAIPlanWithDatasourceProfile(t *testing.T) {
 		t.Fatalf("confirm status = %d, body=%s", wc.Code, wc.Body.String())
 	}
 
-	// The activated config must carry the REAL decrypted DSN.
+	// The activated config must carry the REAL decrypted DSN — but only
+	// server-side: the browser-facing endpoint reports the masked form, while
+	// the persisted file holds the resolved plaintext.
 	current := doJSON(t, srv, "GET", "/api/v1/config/current", "")
 	var cur struct {
 		Values map[string]string `json:"values"`
@@ -107,8 +109,16 @@ func TestAIPlanWithDatasourceProfile(t *testing.T) {
 	if err := json.Unmarshal(current.Body.Bytes(), &cur); err != nil {
 		t.Fatalf("unmarshal current: %v", err)
 	}
-	if got := cur.Values["source_dsn"]; !strings.Contains(got, "RealSecret1") {
-		t.Errorf("activated source_dsn should be the resolved vault DSN, got %q", got)
+	if got := cur.Values["source_dsn"]; strings.Contains(got, "RealSecret1") {
+		t.Errorf("browser response leaked the vault password: %q", got)
+	} else if !strings.Contains(got, "******") {
+		t.Errorf("source_dsn should be the masked resolved vault DSN, got %q", got)
+	}
+	srv.mu.RLock()
+	activated := srv.cfg.Source.DSN
+	srv.mu.RUnlock()
+	if !strings.Contains(activated, "RealSecret1") {
+		t.Errorf("activated server config should hold the resolved vault DSN, got %q", activated)
 	}
 }
 
@@ -417,6 +427,7 @@ func fakeMaster(t *testing.T) *httptest.Server {
 func doJSONRaw(t *testing.T, srv *Server, method, path string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(string(body)))
+	req.Host = "localhost:8080"
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)

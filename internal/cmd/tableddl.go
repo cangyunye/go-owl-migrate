@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"fmt"
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"github.com/cangyunye/go-owl-migrate/internal/config"

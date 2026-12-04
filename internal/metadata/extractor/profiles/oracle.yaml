@@ -180,10 +180,10 @@ queries:
     sql: |
       SELECT
         v.view_name,
-        NVL(v.text, '') AS view_definition,
+        v.text AS view_definition,
         NVL(t.comments, '') AS view_comment,
-        'NONE' AS is_updatable,
-        'NONE' AS check_option,
+        'NO' AS is_updatable,
+        '' AS check_option,
         v.owner
       FROM all_views v
       LEFT JOIN all_tab_comments t

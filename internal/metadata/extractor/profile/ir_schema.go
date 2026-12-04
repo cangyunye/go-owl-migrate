@@ -16,11 +16,11 @@ type IRFieldDef struct {
 // IRObjectSchema describes one queryable object category and all canonical IR
 // struct fields that its query mapping can populate.
 type IRObjectSchema struct {
-	Object      string       `json:"object"`       // e.g. "tables", "views", "synonyms", "sequences"
-	IRStruct    string       `json:"ir_struct"`    // e.g. "TableDef", "ViewDef", "SynonymDef", "SequenceDef"
-	Label       string       `json:"label"`        // Chinese UI label
+	Object      string       `json:"object"`    // e.g. "tables", "views", "synonyms", "sequences"
+	IRStruct    string       `json:"ir_struct"` // e.g. "TableDef", "ViewDef", "SynonymDef", "SequenceDef"
+	Label       string       `json:"label"`     // Chinese UI label
 	Description string       `json:"description"`
-	Core        bool         `json:"core"`         // required for data export
+	Core        bool         `json:"core"` // required for data export
 	Fields      []IRFieldDef `json:"fields"`
 }
 
@@ -319,9 +319,9 @@ var irSchemas = []IRObjectSchema{
 }
 
 var (
-	irSchemaByObj  = map[string]IRObjectSchema{}
-	irFieldsByObj  = map[string]map[string]IRFieldDef{}
-	objectAliases  = map[string]string{"pk": "primary_keys", "fk": "foreign_keys"}
+	irSchemaByObj = map[string]IRObjectSchema{}
+	irFieldsByObj = map[string]map[string]IRFieldDef{}
+	objectAliases = map[string]string{"pk": "primary_keys", "fk": "foreign_keys"}
 )
 
 func init() {

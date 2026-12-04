@@ -1,7 +1,10 @@
 package profilestore
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cangyunye/owljdbc"
@@ -86,5 +89,45 @@ func TestAgentSettingsRoundTrip(t *testing.T) {
 	cfg.ApplyDefaults()
 	if cfg.Agent.JarsDir != want.JarsDir || cfg.Source.Agent.JarsDir != want.JarsDir {
 		t.Fatalf("ApplyDefaults did not inherit global agent settings: %+v / %+v", cfg.Agent, cfg.Source.Agent)
+	}
+}
+
+// Regression: two concurrent Saves of the same profile used to interleave on
+// the fixed <name>.yaml.tmp file, corrupting the YAML or failing the rename.
+// With the store lock + unique temp names, every concurrent writer commits
+// atomically and the final file parses.
+func TestSaveConcurrentSameProfile(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+
+	const writers = 8
+	done := make(chan error, writers)
+	for i := 0; i < writers; i++ {
+		i := i
+		go func() {
+			yaml := fmt.Sprintf("version: 1\nname: racey\nfamily: mysql\nnote: writer-%d\n", i)
+			_, err := s.Save("racey", []byte(yaml))
+			done <- err
+		}()
+	}
+	for i := 0; i < writers; i++ {
+		if err := <-done; err != nil {
+			t.Fatalf("concurrent save %d failed: %v", i, err)
+		}
+	}
+
+	list, err := s.LoadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "racey" {
+		t.Fatalf("profiles on disk = %+v, want exactly one parseable 'racey'", list)
+	}
+	// No temp leftovers.
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
 	}
 }

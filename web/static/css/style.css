@@ -801,6 +801,17 @@ body.modal-open { overflow: hidden; }
   overflow: hidden;
 }
 [data-theme="light"] .code-box { background: #0d1420; }
+.inline-code {
+  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .code-head {
   display: flex;
   align-items: center;
@@ -1497,7 +1508,6 @@ button:focus-visible, a:focus-visible, .tab:focus-visible, .nav-link:focus-visib
 .prof-item-sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
 
 .yaml-editor { width: 100%; min-height: 360px; padding: 12px; border-radius: var(--r-ctl); border: 1px solid var(--border-strong); background: var(--bg-inset); color: var(--text); font-size: 12.5px; line-height: 1.55; resize: vertical; tab-size: 2; }
-.code-box { padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--border); background: var(--bg-inset); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .dryrun-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 .ir-cheatsheet { margin-bottom: 12px; padding: 12px; border-radius: var(--r-ctl); border: 1px solid var(--border-strong); background: var(--bg-elevated); }

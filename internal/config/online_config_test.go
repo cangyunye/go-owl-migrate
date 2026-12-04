@@ -4,8 +4,18 @@ import (
 	"testing"
 )
 
+// Online defaults are applied only when the section is configured: filling
+// them unconditionally made every plain migrate/export config grow a
+// fully-populated online: block after a web save.
 func TestOnlineConfig_Defaults(t *testing.T) {
-	var cfg Config
+	// Zero section stays zero.
+	var plain Config
+	plain.ApplyDefaults()
+	if !plain.Online.isZero() {
+		t.Errorf("unconfigured online section got defaults applied: %+v", plain.Online)
+	}
+
+	cfg := Config{Online: OnlineConfig{Sync: OnlineSyncConfig{OnError: "stop"}}}
 	cfg.ApplyDefaults()
 	o := cfg.Online
 	if o.CDC.ChangelogPrefix != "owl_chg_" {
@@ -20,8 +30,8 @@ func TestOnlineConfig_Defaults(t *testing.T) {
 	if o.Sync.BatchSize != 500 {
 		t.Errorf("BatchSize = %d, want 500", o.Sync.BatchSize)
 	}
-	if o.Sync.OnError != "skip" {
-		t.Errorf("OnError = %q, want skip", o.Sync.OnError)
+	if o.Sync.OnError != "stop" {
+		t.Errorf("OnError = %q, want explicit stop (defaults must not overwrite)", o.Sync.OnError)
 	}
 	if o.Sync.ErrorTable != "owl_sync_error" {
 		t.Errorf("ErrorTable = %q, want owl_sync_error", o.Sync.ErrorTable)
@@ -78,10 +88,10 @@ func TestOnlineConfig_Validate(t *testing.T) {
 }
 
 func TestOnlineConfig_ArchiveIsEnabledByDefault(t *testing.T) {
-	var cfg Config
+	cfg := Config{Online: OnlineConfig{Sync: OnlineSyncConfig{OnError: "stop"}}}
 	cfg.ApplyDefaults()
 	if !cfg.Online.Archive.Enabled {
-		t.Error("online.archive.enabled should default to true")
+		t.Error("online.archive.enabled should default to true for a configured online section")
 	}
 }
 

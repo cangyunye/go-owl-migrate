@@ -137,14 +137,16 @@ function dsButton(text, cls, onclick) {
     return b;
 }
 
-async function testConn(type, dsn, schema, channel, compatMode, agentJarsDir) {
+async function testConn(type, dsn, schema, channel, compatMode, agentJarsDir, formFields, editName) {
     if (!type) { window.toast.warn('请选择类型', ''); return false; }
-    if (!dsn) { window.toast.warn('请填写 DSN', ''); return false; }
+    if (!dsn && !formFields) { window.toast.warn('请填写 DSN', ''); return false; }
     window.toast.show('正在测试连接…', '', 'info');
     try {
         const resp = await window.api.post('/api/v1/conn/test', {
             type,
-            dsn,
+            dsn: dsn || '',
+            fields: formFields || null,
+            edit_name: editName || '',
             schema: schema || '',
             channel: channel || 'auto',
             compat_mode: compatMode || '',
@@ -398,15 +400,22 @@ export async function dsModal(root, record, onChange) {
         const cm = compatEl.value || '';
         const jd = jarsDirEl.value.trim();
         let dsnToTest = '';
+        let formFields = null;
         if (isRaw) {
             dsnToTest = f.raw_dsn || (isEdit ? 'datasource:' + src.name : '');
         } else if (isEdit && !f.password) {
-            dsnToTest = 'datasource:' + src.name;
+            /* Edited fields + blank password: the server recovers the stored
+               password and tests THE FORM VALUES — testing the saved DSN
+               instead would report success for values the user just changed. */
+            formFields = {
+                username: f.username, password: '', host: f.host,
+                port: f.port, database: f.database, extra: f.extra || '',
+            };
         } else {
             dsnToTest = buildDSNFromFields(typeEl.value, f, capData);
         }
-        if (!dsnToTest) { window.toast.warn('请填写完整的连接信息', ''); return; }
-        const resp = await testConn(typeEl.value, dsnToTest, schemaEl.value.trim(), ch, cm, jd);
+        if (!dsnToTest && !formFields) { window.toast.warn('请填写完整的连接信息', ''); return; }
+        const resp = await testConn(typeEl.value, dsnToTest, schemaEl.value.trim(), ch, cm, jd, formFields, isEdit ? src.name : '');
         if (resp && resp.schemas && resp.schemas.length && !schemaEl.value.trim()) {
             schemaEl.placeholder = '可用 Schema: ' + resp.schemas.slice(0, 6).join(', ');
         }

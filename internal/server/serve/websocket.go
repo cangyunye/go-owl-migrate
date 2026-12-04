@@ -130,12 +130,12 @@ func terminalMessage(status string) map[string]any {
 
 func eventToMessage(ev service.ProgressEvent) map[string]any {
 	return map[string]any{
-		"type":   "progress",
-		"seq":    ev.Seq,
-		"event":  ev.EventType,
-		"schema": ev.Schema,
-		"table":  ev.TableName,
-		"rows":   ev.Rows,
+		"type":    "progress",
+		"seq":     ev.Seq,
+		"event":   ev.EventType,
+		"schema":  ev.Schema,
+		"table":   ev.TableName,
+		"rows":    ev.Rows,
 		"message": ev.Message,
 	}
 }

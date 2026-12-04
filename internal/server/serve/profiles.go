@@ -163,9 +163,9 @@ func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":           true,
-		"name":         name,
-		"reverted":     extractor.Profiles().HasBuiltin(name),
+		"ok":       true,
+		"name":     name,
+		"reverted": extractor.Profiles().HasBuiltin(name),
 	})
 }
 

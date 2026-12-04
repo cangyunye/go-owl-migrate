@@ -14,23 +14,29 @@ import (
 // unit tests can inject an in-process database; production never reassigns it.
 var openDB = func(cfg config.DBConfig) (*sql.DB, error) { return dbconn.Open(cfg) }
 
-// isMySQLFamily classifies a dialect for quoting. Names follow the registry's
-// product families (see configbuild.PasswordSentinelFor for the same shape).
+// isMySQLFamily classifies a dialect for quoting. It delegates to
+// dbconn.Family — the same classifier the exporter and generator use — so a
+// type registered via owljdbc.profiles (arbitrary name, declared family) is
+// probed with the same quoting it will run with; a local suffix-matching copy
+// would silently diverge on registered names like "mydb1" (family mysql).
 func isMySQLFamily(t string) bool {
-	t = strings.ToLower(strings.TrimSpace(t))
-	return t == "mysql" || t == "oceanbase" || t == "goldendb" || strings.HasSuffix(t, "-mysql")
+	return dbconn.Family(t) == "mysql"
 }
 
 func isOracleFamily(t string) bool {
-	t = strings.ToLower(strings.TrimSpace(t))
-	return t == "oracle" || t == "dm" || t == "timesten" || strings.HasSuffix(t, "-oracle")
+	return dbconn.Family(t) == "oracle"
 }
 
+// isQuoteable reports whether quoteIdent has a quoting rule for the dialect —
+// i.e. a known wire family. Unknown names stay unquoted and fail loudly at
+// the probe (Family's postgres fallback must not make them look quoteable).
 func isQuoteable(t string) bool {
-	return isMySQLFamily(t) || isOracleFamily(t) ||
-		strings.Contains(t, "postgres") || strings.HasPrefix(t, "opengauss") ||
-		strings.HasPrefix(t, "panwei") || t == "kingbase" ||
-		t == "sqlite3" || t == "duckdb"
+	f, known := dbconn.KnownFamily(t)
+	switch f {
+	case "mysql", "oracle", "postgres", "sqlite3", "duckdb":
+		return known
+	}
+	return false
 }
 
 // quoteIdent quotes one identifier for the dialect family: backticks for the

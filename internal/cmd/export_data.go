@@ -172,10 +172,10 @@ Use -d <dir> for offline CSV input,
 Run 'owl-migrate init --scenario export' to generate a proper config.`)
 		}
 
-			sm, err := loadSchemaModelForObjects(cfg, extractor.CoreDataObjects())
-			if err != nil {
-				return err
-			}
+		sm, err := loadSchemaModelForObjects(cfg, extractor.CoreDataObjects())
+		if err != nil {
+			return err
+		}
 
 		db, err := openDB(cfg.Source)
 		if err != nil {

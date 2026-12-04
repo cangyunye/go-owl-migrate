@@ -4,8 +4,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cangyunye/go-owl-migrate/internal/config"
-	"github.com/cangyunye/go-owl-migrate/internal/service"
 	"github.com/cangyunye/go-owl-migrate/internal/dialect"
+	"github.com/cangyunye/go-owl-migrate/internal/service"
 )
 
 // genDDLCmd is a hidden alias for "export ddl". It remains registered for

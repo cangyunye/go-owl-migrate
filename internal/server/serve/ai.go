@@ -15,7 +15,9 @@ import (
 // ai section with defaults applied. Zero config still yields the deepseek
 // preset, so provisioning is just "set the key env var".
 func (s *Server) aiSettings() config.AIConfig {
+	s.mu.RLock()
 	a := s.cfg.AI
+	s.mu.RUnlock()
 	a.ApplyDefaults()
 	return a
 }

@@ -1,6 +1,7 @@
 package extractor
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 
@@ -117,11 +118,11 @@ func (q PGMetadataQuerier) QueryPackageBodies(_ *sql.DB, _ string) ([]*md.Packag
 
 // enrichPGRowCounts attaches planner row estimates to the extracted tables from
 // pg_class.reltuples (best-effort).
-func enrichPGRowCounts(db *sql.DB, schema string, tables []*md.TableDef) {
+func enrichPGRowCounts(ctx context.Context, db *sql.DB, schema string, tables []*md.TableDef) {
 	if len(tables) == 0 {
 		return
 	}
-	rows, err := db.Query(`
+	rows, err := db.QueryContext(ctx, `
 		SELECT c.relname, GREATEST(c.reltuples::float8, 0)::bigint
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -150,13 +151,13 @@ func enrichPGRowCounts(db *sql.DB, schema string, tables []*md.TableDef) {
 
 // enrichPGPartitions attaches PARTITION BY definitions to partitioned parent
 // tables (best-effort).
-func enrichPGPartitions(db *sql.DB, schema string, tables []*md.TableDef) {
+func enrichPGPartitions(ctx context.Context, db *sql.DB, schema string, tables []*md.TableDef) {
 	for _, tbl := range tables {
 		if tbl.Partitioned != "YES" {
 			continue
 		}
 		var partKey string
-		err := db.QueryRow(
+		err := db.QueryRowContext(ctx,
 			`SELECT pg_get_partkeydef((quote_ident($1) || '.' || quote_ident($2))::regclass::oid)`,
 			schema, tbl.TableName).Scan(&partKey)
 		if err != nil || partKey == "" {
@@ -168,13 +169,13 @@ func enrichPGPartitions(db *sql.DB, schema string, tables []*md.TableDef) {
 
 // enrichPGIdentitySequences fills IdentityStart/IdentityIncrement for identity
 // columns by resolving their owned sequence (best-effort).
-func enrichPGIdentitySequences(db *sql.DB, schema string, columns []*md.ColumnDef) {
+func enrichPGIdentitySequences(ctx context.Context, db *sql.DB, schema string, columns []*md.ColumnDef) {
 	for _, col := range columns {
 		if col.IsIdentity != "YES" {
 			continue
 		}
 		var seqName sql.NullString
-		err := db.QueryRow(
+		err := db.QueryRowContext(ctx,
 			`SELECT pg_get_serial_sequence(quote_ident($1) || '.' || quote_ident($2), $3)`,
 			schema, col.TableName, col.ColumnName).Scan(&seqName)
 		if err != nil || !seqName.Valid || seqName.String == "" {
@@ -185,7 +186,7 @@ func enrichPGIdentitySequences(db *sql.DB, schema string, columns []*md.ColumnDe
 			seqSchema = schema
 		}
 		var startVal, incrVal sql.NullInt64
-		err = db.QueryRow(
+		err = db.QueryRowContext(ctx,
 			`SELECT start_value, increment_by FROM pg_sequences WHERE schemaname = $1 AND sequencename = $2`,
 			seqSchema, seqRel).Scan(&startVal, &incrVal)
 		if err != nil {

@@ -59,7 +59,7 @@ func (s *Server) handleAIPlanConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, ok := store.Get(req.SessionID)
 	if !ok {
-		writeError(w, http.StatusNotFound, "会话不存在或已过期（TTL 24h）；请重新生成计划")
+		writeError(w, http.StatusNotFound, fmt.Sprintf("会话不存在或已过期（保留 %d 天）；请重新生成计划", ai.TTLDays))
 		return
 	}
 	if sess.Stage != ai.StageConfirming {
@@ -80,13 +80,6 @@ func (s *Server) handleAIPlanConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 双重校验：激活前重新走 config.Load——与会话存储隔离，防止存储内容被
-	// 手工改动后带病激活。
-	tmp, err := os.CreateTemp("", "owl-confirm-*.yaml")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	// 档案端点回填：会话槽位记录了 source_profile/target_profile（仅名称），
 	// confirm 时从数据源档案解密真实 DSN 换掉计划里的哨兵 DSN——浏览器全程
 	// 不接触档案密码，档案删除/失效则明确拒绝。
@@ -101,30 +94,32 @@ func (s *Server) handleAIPlanConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 		dsStore, derr := s.dsStore()
 		if derr != nil {
-			os.Remove(tmp.Name())
 			writeError(w, http.StatusInternalServerError, "data-source store: "+derr.Error())
 			return
 		}
 		_, _, dsn, rerr := dsStore.Resolve(name)
 		if rerr != nil {
-			os.Remove(tmp.Name())
 			writeError(w, http.StatusConflict, "数据源档案 "+name+" 已不可用，请重新生成计划: "+rerr.Error())
 			return
 		}
 		planYAML, rerr = setYAMLSectionDSN(planYAML, p.section, dsn)
 		if rerr != nil {
-			os.Remove(tmp.Name())
 			writeError(w, http.StatusConflict, "计划缺少 "+p.section+".dsn，无法回填档案 "+name+"（请重新生成计划）")
 			return
 		}
 	}
 	// 凭据注入：计划草案携带哨兵占位符，确认时由调用方再次提供真实值，
 	// 注入后立即使用（激活的配置/worker 拿到真实 DSN；会话与日志仍存哨兵版）。
+	// 双重校验：激活前重新走 config.Load——与会话存储隔离，防止存储内容被
+	// 手工改动后带病激活。含真实密码的 YAML 只落 owl 私有临时目录，且用完即删。
 	executableYAML := ai.InjectCredentials(planYAML, req.Credentials)
-	tmp.WriteString(executableYAML)
-	tmp.Close()
-	cfg, loadErr := config.Load(tmp.Name())
-	os.Remove(tmp.Name())
+	tmpPath, terr := writeTempConfigYAML(executableYAML)
+	if terr != nil {
+		writeError(w, http.StatusInternalServerError, terr.Error())
+		return
+	}
+	defer os.Remove(tmpPath)
+	cfg, loadErr := config.Load(tmpPath)
 	if loadErr != nil {
 		writeError(w, http.StatusConflict, "计划配置未通过校验，已拒绝激活: "+loadErr.Error())
 		return

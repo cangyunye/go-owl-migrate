@@ -589,7 +589,7 @@ export async function render(root) {
             }
             if (dr.executed_sql) {
                 html += '<div style="margin-top:10px"><div class="field-help" style="margin-bottom:4px">实际执行 SQL（绑定参数：<code>' + escapeHtml(JSON.stringify(dr.binds || [])) + '</code>）</div>'
-                    + '<pre class="code-box mono">' + escapeHtml(dr.executed_sql) + '</pre></div>';
+                    + '<pre class="inline-code mono">' + escapeHtml(dr.executed_sql) + '</pre></div>';
             }
             if (dr.raw_rows && dr.raw_rows.length) {
                 const cols = dr.columns || Object.keys(dr.raw_rows[0]);
@@ -605,7 +605,7 @@ export async function render(root) {
             }
             if (dr.mapped_ir) {
                 html += '<div style="margin-top:10px"><div class="field-help" style="margin-bottom:4px">映射后的通用 IR 结构体对象（SchemaModel）</div>'
-                    + '<pre class="code-box mono" style="max-height:280px;overflow:auto">' + escapeHtml(JSON.stringify(dr.mapped_ir, null, 2)) + '</pre></div>';
+                    + '<pre class="inline-code mono" style="max-height:280px;overflow:auto">' + escapeHtml(JSON.stringify(dr.mapped_ir, null, 2)) + '</pre></div>';
             }
             box.innerHTML = html;
         } catch (e) {

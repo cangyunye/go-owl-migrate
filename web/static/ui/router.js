@@ -96,7 +96,17 @@ function setCrumb(title) {
     if (el) el.textContent = title;
 }
 
+/* A view's render may return a cleanup function (stop timers/sockets);
+   it runs before the next route takes over, so leaving a polling view
+   (job detail refreshes every 2s, artifacts every 10s) stops the timers
+   instead of leaking them for the lifetime of the tab. */
+let currentCleanup = null;
+
 function route(hash) {
+    if (currentCleanup) {
+        try { currentCleanup(); } catch (e) { /* cleanup must not block routing */ }
+        currentCleanup = null;
+    }
     // jobUI is a singleton; reset its override hooks to the kernel
     // originals before every render so a prior view's overrides (e.g.
     // migrate's stage advance) never fire against a different view's DOM.
@@ -123,7 +133,8 @@ function route(hash) {
             const params = m.slice(1);
             setActiveNav(r.active);
             setCrumb(r.title);
-            r.render(viewEl, params);
+            const cleanup = r.render(viewEl, params);
+            if (typeof cleanup === 'function') currentCleanup = cleanup;
             viewEl.scrollTop = 0;
             return;
         }

@@ -7,9 +7,12 @@ Offline-first database migration tool for Oracle, PostgreSQL, MySQL, and derivat
 | Document | Description |
 |---|---|
 | [Getting Started](getting-started.md) | Installation, quick start, first migration |
-| [CLI Commands](cli-commands.md) | Full command reference (export ddl, export data, export insert, gen-select, import, migrate) |
+| [CLI Commands](cli-commands.md) | Full command reference (init, export ddl/data/insert, export-metadata, gen-select, import, migrate, profile, show-query, serve) |
 | [Configuration](config.md) | All configuration options with examples |
+| [元数据查询方案（YAML Profile）](metadata-profiles.md) | 每个数据库的元数据 SQL 与通用 IR 字段映射都在可观测、可覆写的 YAML 里：查看 / 试跑 / 只覆写一条查询 / 用一份 YAML 接入新数据库 |
 | [Filtered Export & Column Mapping](filtered-export.md) | WHERE 条件导出（条件 COUNT 门禁）、列投影/改名、按列类型转换 |
+| [Scenario × CLI × Web 矩阵](scenario-cli-web-matrix.md) | `init --scenario` 各场景在 CLI 与 Web 端的能力对照审计 |
+| [Agent 通道测试指南](agent-channel-testing-guide.md) | JDBC agent 通道（JVM sidecar）的用户测试方案：native 优先、agent 保底 |
 | [CSV Metadata Format](csv-format.md) | CSV file format for offline schema definition |
 | [Migration Pipeline](migration-pipeline.md) | End-to-end export/import pipeline, checkpoint/resume, error handling, encoding |
 | [Dialect & Type Mapping](dialect-mapping.md) | Supported dialects, type mapping system, database-specific behavior |

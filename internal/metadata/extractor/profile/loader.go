@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -216,13 +217,31 @@ var (
 
 // RewritePlaceholders rewrites bind placeholders inside SQL outside single-quoted
 // string literals into targetStyle ("?", ":N", or "$N").
+//
+// Numbered styles keep their original numbers (:3 → $3), and SQL that is
+// already in the target numbered style is returned verbatim — renumbering
+// would silently break deliberately reused placeholders such as
+// `WHERE a = $1 OR b = $1` (two placeholders collapse into one binding slot)
+// and desync the declared binds. Only SQL involving the anonymous "?" style
+// gets sequentially renumbered.
 func RewritePlaceholders(sqlText, targetStyle string) string {
 	switch targetStyle {
 	case "?", ":N", "$N":
 	default:
 		return sqlText
 	}
-	// Quick check: split by single-quoted literals so literals like '12:00' aren't touched.
+	if targetStyle != "?" {
+		// Already conforming numbered SQL: pass through untouched. Scan only
+		// the quoted-stripped text so a literal like 'v:$1' doesn't mask a
+		// needed rewrite.
+		re := reOracleBind
+		if targetStyle == "$N" {
+			re = rePGBind
+		}
+		if re.MatchString(stripSQLStringLiterals(sqlText)) {
+			return sqlText
+		}
+	}
 	var out strings.Builder
 	out.Grow(len(sqlText))
 	seq := 0
@@ -270,10 +289,22 @@ func RewritePlaceholders(sqlText, targetStyle string) string {
 				continue
 			}
 			j := i + 1
+			num := 0
 			for j < len(sqlText) && sqlText[j] >= '0' && sqlText[j] <= '9' {
+				num = num*10 + int(sqlText[j]-'0')
 				j++
 			}
-			out.WriteString(nextToken())
+			if targetStyle == "?" {
+				out.WriteString(nextToken())
+			} else {
+				// Numbered → numbered: keep the original number so reused
+				// placeholders stay reused (:1 … :1 → $1 … $1).
+				prefix := ":"
+				if targetStyle == "$N" {
+					prefix = "$"
+				}
+				out.WriteString(prefix + strconv.Itoa(num))
+			}
 			i = j
 			continue
 		}
@@ -435,10 +466,39 @@ func reorderMappingNode(m *yaml.Node, order []string) {
 	}
 }
 
+// stripSQLStringLiterals removes single-quoted string literal contents (a
+// doubled quote inside a literal is kept as one placeholder char) so pattern
+// scans for placeholders don't misread literal text like '12:00:00'.
+func stripSQLStringLiterals(sqlText string) string {
+	var out strings.Builder
+	out.Grow(len(sqlText))
+	inSingle := false
+	for i := 0; i < len(sqlText); i++ {
+		ch := sqlText[i]
+		if ch == '\'' {
+			if inSingle && i+1 < len(sqlText) && sqlText[i+1] == '\'' {
+				i++
+				continue
+			}
+			inSingle = !inSingle
+			out.WriteByte(ch)
+			continue
+		}
+		if !inSingle {
+			out.WriteByte(ch)
+		}
+	}
+	return out.String()
+}
+
 // PlaceholderCount estimates the number of bind placeholders in a SQL string
-// (used for validating binds length).
+// (used for validating binds length). String literals are skipped (so
+// '12:00:00' contributes nothing). For numbered styles (:N / $N) the count is
+// the highest number seen — bindings are addressed by number, so a reused
+// `WHERE a = $1 OR b = $1` needs one parameter, not two.
 func PlaceholderCount(sqlText string) int {
-	n := 0
+	qCount := 0
+	maxNum := 0
 	inSingle := false
 	for i := 0; i < len(sqlText); i++ {
 		ch := sqlText[i]
@@ -454,18 +514,27 @@ func PlaceholderCount(sqlText string) int {
 			continue
 		}
 		if ch == '?' {
-			n++
+			qCount++
+			continue
+		}
+		if (ch == ':' || ch == '$') && i+1 < len(sqlText) && sqlText[i+1] >= '0' && sqlText[i+1] <= '9' {
+			if ch == ':' && i > 0 && sqlText[i-1] == ':' {
+				continue // PG cast `::`, not a bind
+			}
+			j := i + 1
+			num := 0
+			for j < len(sqlText) && sqlText[j] >= '0' && sqlText[j] <= '9' {
+				num = num*10 + int(sqlText[j]-'0')
+				j++
+			}
+			if num > maxNum {
+				maxNum = num
+			}
+			i = j - 1
 		}
 	}
-	if n > 0 {
-		return n
+	if qCount > 0 {
+		return qCount
 	}
-	// Fallback count for :N or $N
-	if m := reOracleBind.FindAllString(sqlText, -1); len(m) > 0 {
-		return len(m)
-	}
-	if m := rePGBind.FindAllString(sqlText, -1); len(m) > 0 {
-		return len(m)
-	}
-	return 0
+	return maxNum
 }

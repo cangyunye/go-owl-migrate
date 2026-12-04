@@ -33,7 +33,27 @@ func (s *Server) aiKeyFilePath() string {
 }
 
 // aiVaultKey reads the saved key (decrypting locally); empty when absent.
+// The decrypted value is memoized on the Server — every /ai/* request used to
+// re-read and re-decrypt api_key.json. Write endpoints call invalidateAIKey.
 func (s *Server) aiVaultKey() string {
+	s.aiKeyMu.Lock()
+	defer s.aiKeyMu.Unlock()
+	if s.aiKeyCache != nil {
+		return *s.aiKeyCache
+	}
+	key := s.readVaultKeyFile()
+	s.aiKeyCache = &key
+	return key
+}
+
+// invalidateAIKey drops the memoized vault key (after save/delete).
+func (s *Server) invalidateAIKey() {
+	s.aiKeyMu.Lock()
+	s.aiKeyCache = nil
+	s.aiKeyMu.Unlock()
+}
+
+func (s *Server) readVaultKeyFile() string {
 	data, err := os.ReadFile(s.aiKeyFilePath())
 	if err != nil {
 		return ""
@@ -102,6 +122,7 @@ func (s *Server) handleAISaveKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "key 保存失败: "+err.Error())
 		return
 	}
+	s.invalidateAIKey()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_source": "vault"})
 }
 
@@ -113,6 +134,7 @@ func (s *Server) handleAIDeleteKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "key 删除失败: "+err.Error())
 		return
 	}
+	s.invalidateAIKey()
 	_, source := s.aiKeyMaterial()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_source": source})
 }
@@ -200,8 +222,10 @@ func (s *Server) handleAIUpdateProvider(w http.ResponseWriter, r *http.Request) 
 	a.ApplyDefaults()
 	// model 允许为空（分步保存：先选预设存 URL/key，再探测填模型）；
 	// 未就绪态由 /ai/status 的 enabled=false 表达，路由/计划另有守卫。
-	s.cfg.AI = a
 	s.mu.Unlock()
+	s.mutateConfigAtomically(func(c *config.Config) {
+		c.AI = a
+	})
 
 	if _, err := s.persistConfig(); err != nil {
 		writeError(w, http.StatusInternalServerError, "save config: "+err.Error())
@@ -246,6 +270,25 @@ func effectiveAIKey(reqKey string, a config.AIConfig, s *Server) (key, source st
 	return s.aiKeyMaterial()
 }
 
+// guardStoredKeyAgainstNewBase blocks the key-relay path: a stored (vault/env)
+// key must never be sent to a base_url other than the configured provider —
+// otherwise a single cross-site POST could relay the real API key to an
+// attacker-controlled endpoint without reading any response. A custom
+// base_url therefore requires the caller to supply the key explicitly in the
+// same request. Returns false (response already written) when refused.
+func guardStoredKeyAgainstNewBase(w http.ResponseWriter, reqBaseURL, reqKey, savedBase string) bool {
+	if strings.TrimSpace(reqKey) != "" {
+		return true // caller-supplied key: fine wherever it points
+	}
+	trimmed := strings.TrimRight(strings.TrimSpace(reqBaseURL), "/")
+	if trimmed == "" || trimmed == strings.TrimRight(strings.TrimSpace(savedBase), "/") {
+		return true // defaults to (or equals) the configured provider
+	}
+	writeError(w, http.StatusForbidden,
+		"自定义 base_url 需要在本请求中显式提供 API Key：存储的 Key 不会发送到非当前配置的端点")
+	return false
+}
+
 // handleAIModels: POST /api/v1/ai/models {"base_url":"...","key":"..."} — probe the
 // OpenAI-compatible /models listing with the effective key. base_url 缺省用
 // 当前配置；endpoint 不支持时前端允许手填模型兜底。
@@ -264,6 +307,9 @@ func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
 	}
 	if baseURL == "" {
 		writeError(w, http.StatusBadRequest, "base_url 未设置")
+		return
+	}
+	if !guardStoredKeyAgainstNewBase(w, req.BaseURL, req.Key, a.BaseURL) {
 		return
 	}
 	key, keySource := effectiveAIKey(req.Key, a, s)
@@ -298,8 +344,7 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 		Model   string `json:"model"`
 		Key     string `json:"key"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+	if !decodeJSON(w, r, &req, maxBodyBytes) {
 		return
 	}
 	a := s.aiSettings()
@@ -313,6 +358,9 @@ func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
 	}
 	if baseURL == "" || model == "" {
 		writeError(w, http.StatusBadRequest, "base_url / model 未设置")
+		return
+	}
+	if !guardStoredKeyAgainstNewBase(w, req.BaseURL, req.Key, a.BaseURL) {
 		return
 	}
 	key, keySource := effectiveAIKey(req.Key, a, s)

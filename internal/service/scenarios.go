@@ -242,7 +242,7 @@ func schemaMappingField() Field {
 }
 func csvPath() Field {
 	return Field{Name: "csv_path", Label: "CSV 元数据目录", Type: "text", Default: "",
-		Help: "注意：仓库自带的 ./testdata/csv/ 是 SCOTT(Oracle) 演示元数据，与 MySQL 等其他源不一致，预检会拦截",
+		Help:     "注意：仓库自带的 ./testdata/csv/ 是 SCOTT(Oracle) 演示元数据，与 MySQL 等其他源不一致，预检会拦截",
 		ShowWhen: &FieldCond{Field: "metadata_type", Value: "csv"}}
 }
 func xlsxPath() Field {
@@ -499,7 +499,10 @@ func preserveUnmodeledFields(dst, base *config.Config, v map[string]string) {
 	if len(base.Extensions) > 0 {
 		dst.Extensions = base.Extensions
 	}
-	if dst.Online.CDC.ChangelogPrefix == "" && base.Online.CDC.ChangelogPrefix != "" {
+	// Preserve an explicitly configured online section, but never propagate
+	// applyOnlineDefaults-filled values: a plain migrate/export config saved
+	// from the web must not grow an online: block out of nowhere.
+	if dst.Online.IsZero() && !base.Online.IsZero() {
 		dst.Online = base.Online
 	}
 	// Preserve per-endpoint tuning (timeouts, pools, adapter)
@@ -582,6 +585,75 @@ func preserveUnmodeledFields(dst, base *config.Config, v map[string]string) {
 	}
 	if base.Import.Batch.ErrorPolicy != "" && base.Import.Batch.ErrorPolicy != "skip_row" {
 		dst.Import.Batch.ErrorPolicy = base.Import.Batch.ErrorPolicy
+	}
+	// Preserve advanced Export knobs the scenario form does not model — the
+	// form-built config used to silently drop them on every save. The builders
+	// pre-fill the shipped defaults, so "untouched" means exactly those values.
+	exportCSVUntouched := dst.Export.CSV.Delimiter == "," && dst.Export.CSV.Header &&
+		dst.Export.CSV.NullRepresentation == "\\N" && dst.Export.CSV.LineTerminator == "" &&
+		dst.Export.CSV.QuoteChar == "" && dst.Export.CSV.EscapeChar == "" &&
+		dst.Export.CSV.Encoding == "" && len(dst.Export.CSV.NullOverrides) == 0 &&
+		!dst.Export.CSV.EmptyStringToNull
+	exportCSVCustom := !base.Export.CSV.IsZero() && (base.Export.CSV.Delimiter != "," ||
+		!base.Export.CSV.Header || base.Export.CSV.NullRepresentation != "\\N" ||
+		base.Export.CSV.LineTerminator != "" || base.Export.CSV.QuoteChar != "" ||
+		base.Export.CSV.EscapeChar != "" || base.Export.CSV.Encoding != "" ||
+		len(base.Export.CSV.NullOverrides) > 0 || base.Export.CSV.EmptyStringToNull)
+	if exportCSVUntouched && exportCSVCustom {
+		dst.Export.CSV = base.Export.CSV
+	}
+	if dst.Export.Batch.PageSize == 5000 && base.Export.Batch.PageSize > 0 && base.Export.Batch.PageSize != 5000 {
+		dst.Export.Batch.PageSize = base.Export.Batch.PageSize
+	}
+	if dst.Export.Parallel == (config.ParallelConfig{Enabled: true, MaxWorkers: 4}) &&
+		base.Export.Parallel != (config.ParallelConfig{Enabled: true, MaxWorkers: 4}) {
+		dst.Export.Parallel = base.Export.Parallel
+	}
+	if dst.Export.Tables.Exclude.IsZero() && !base.Export.Tables.Exclude.IsZero() {
+		dst.Export.Tables.Exclude = base.Export.Tables.Exclude
+	}
+	// Advanced Import knobs (the builder pre-fills the CSV null marker).
+	importCSVUntouched := dst.Import.CSV.NullMarker == "\\N" && dst.Import.CSV.Delimiter == "" &&
+		dst.Import.CSV.Encoding == "" && !dst.Import.CSV.HasHeader &&
+		len(dst.Import.CSV.NullIdentifiers.Strings) == 0 && dst.Import.CSV.NullIdentifiers.Regex == "" &&
+		!dst.Import.CSV.NullSemantics.OracleEmptyStringIsNull && !dst.Import.CSV.NullSemantics.NumericZeroNotNull
+	importCSVCustom := base.Import.CSV.NullMarker != "\\N" || base.Import.CSV.Delimiter != "" ||
+		base.Import.CSV.Encoding != "" || base.Import.CSV.HasHeader ||
+		len(base.Import.CSV.NullIdentifiers.Strings) > 0 || base.Import.CSV.NullIdentifiers.Regex != "" ||
+		base.Import.CSV.NullSemantics.OracleEmptyStringIsNull || base.Import.CSV.NullSemantics.NumericZeroNotNull
+	if importCSVUntouched && importCSVCustom {
+		dst.Import.CSV = base.Import.CSV
+	}
+	if !base.Import.DataTransforms.IsZero() && dst.Import.DataTransforms.IsZero() {
+		dst.Import.DataTransforms = base.Import.DataTransforms
+	}
+	if base.Import.Batch.CommitInterval > 0 && dst.Import.Batch.CommitInterval == 0 {
+		dst.Import.Batch.CommitInterval = base.Import.Batch.CommitInterval
+	}
+	if base.Import.Parallel != (config.ParallelConfig{}) && dst.Import.Parallel == (config.ParallelConfig{}) {
+		dst.Import.Parallel = base.Import.Parallel
+	}
+	// Advanced DDL switches/mappings the form does not model.
+	if base.DDL.SourceDialect != "" && dst.DDL.SourceDialect == "" {
+		dst.DDL.SourceDialect = base.DDL.SourceDialect
+	}
+	if base.DDL.IncludeDrop && !dst.DDL.IncludeDrop {
+		dst.DDL.IncludeDrop = true
+	}
+	if base.DDL.SplitByObject && !dst.DDL.SplitByObject {
+		dst.DDL.SplitByObject = true
+	}
+	if base.DDL.IdentityToSerial && !dst.DDL.IdentityToSerial {
+		dst.DDL.IdentityToSerial = true
+	}
+	if base.DDL.AddRowIDColumn && !dst.DDL.AddRowIDColumn {
+		dst.DDL.AddRowIDColumn = true
+	}
+	if base.DDL.EmptyStringToNull && !dst.DDL.EmptyStringToNull {
+		dst.DDL.EmptyStringToNull = true
+	}
+	if len(base.DDL.BooleanMapping) > 0 && len(dst.DDL.BooleanMapping) == 0 {
+		dst.DDL.BooleanMapping = base.DDL.BooleanMapping
 	}
 }
 

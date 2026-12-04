@@ -238,13 +238,6 @@ func (s *Server) handleAIPlan(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func errString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
 // friendlyClarify translates a configbuild.ErrIncompleteSlots message into a
 // user-facing follow-up question. The builder's errors are precise but
 // internal-shaped ("source.host is required for oracle (or provide
@@ -361,29 +354,25 @@ func (s *Server) buildViaSlots(ctx context.Context, client *ai.Client, a config.
 		return slotBuild{}, fmt.Errorf("builder: %w", err)
 	}
 	// 结构校验兜底（builder 产物应恒过；失败也回退 LLM 路径）
-	tmp, err := os.CreateTemp("", "owl-slots-*.yaml")
-	if err != nil {
-		return slotBuild{}, fmt.Errorf("temp: %w", err)
-	}
 	inter, merr := cfg.MarshalYAML()
 	if merr != nil {
-		os.Remove(tmp.Name())
 		return slotBuild{}, fmt.Errorf("marshal: %w", merr)
 	}
 	raw2, merr := yaml.Marshal(inter)
 	if merr != nil {
-		os.Remove(tmp.Name())
 		return slotBuild{}, fmt.Errorf("marshal: %w", merr)
 	}
-	tmp.Write(raw2)
-	tmp.Close()
-	if _, verr := config.Load(tmp.Name()); verr != nil {
+	tmpPath, terr := writeTempConfigYAML(string(raw2))
+	if terr != nil {
+		return slotBuild{}, fmt.Errorf("temp: %w", terr)
+	}
+	if _, verr := config.Load(tmpPath); verr != nil {
 		// builder 保证结构；Load 的个别场景校验差异不阻塞——防御分支放行，
 		// 剩余问题由执行阶段暴露。
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmpPath)
 		return slotBuild{yaml: string(raw2), engine: "builder", repairs: 0, profileDSNs: profileDSNs, factsUsed: factsUsed, keywords: deriveKeywords(&req)}, nil
 	}
-	os.Remove(tmp.Name())
+	_ = os.Remove(tmpPath)
 	// 档案引用进会话槽位（仅名称，无秘密）：confirm 时服务端据此回填真实 DSN。
 	profileSlots := map[string]string{}
 	if req.Source.Profile != "" {
@@ -403,14 +392,12 @@ func (s *Server) buildViaSlots(ctx context.Context, client *ai.Client, a config.
 // driver where auto would fall back to agent): Java, sidecar jar, driver jar.
 // Advisory only — the launch preflight in launchJob is the hard gate.
 func (s *Server) agentPrerequisiteWarningsForYAML(yamlText string) []string {
-	tmp, err := os.CreateTemp("", "owl-agentchk-*.yaml")
+	tmpPath, err := writeTempConfigYAML(yamlText)
 	if err != nil {
 		return nil
 	}
-	tmp.WriteString(yamlText)
-	tmp.Close()
-	cfg, err := config.Load(tmp.Name())
-	os.Remove(tmp.Name())
+	defer os.Remove(tmpPath)
+	cfg, err := config.Load(tmpPath)
 	if err != nil {
 		return nil
 	}
@@ -446,23 +433,6 @@ func (s *Server) agentPrerequisiteWarnings(cfg *config.Config) []string {
 		}
 	}
 	return out
-}
-
-// injectSlotCredentials replaces credential sentinels in endpoint slots with
-// the caller-supplied real values (same map contract as the YAML path).
-func injectSlotCredentials(req *configbuild.SlotRequest, creds map[string]string) {
-	if len(creds) == 0 {
-		return
-	}
-	fix := func(ep *configbuild.EndpointSlots) {
-		if v, ok := creds[ep.Password]; ok {
-			ep.Password = v
-		}
-	}
-	fix(&req.Source)
-	if req.Target != nil {
-		fix(req.Target)
-	}
 }
 
 // resolveSession decides new-session vs continue. Same intent continues with
@@ -515,14 +485,12 @@ func generateAndRepair(ctx context.Context, client *ai.Client, a config.AIConfig
 		}
 		yamlText = ai.InjectCredentials(raw, creds)
 
-		tmp, err := os.CreateTemp("", "owl-plan-*.yaml")
-		if err != nil {
-			return "", round, err
+		tmpPath, terr := writeTempConfigYAML(yamlText)
+		if terr != nil {
+			return "", round, terr
 		}
-		tmp.WriteString(yamlText)
-		tmp.Close()
-		_, loadErr := config.Load(tmp.Name())
-		os.Remove(tmp.Name())
+		_, loadErr := config.Load(tmpPath)
+		_ = os.Remove(tmpPath)
 		if loadErr == nil {
 			return yamlText, round, nil
 		}
@@ -533,16 +501,36 @@ func generateAndRepair(ctx context.Context, client *ai.Client, a config.AIConfig
 	}
 }
 
+// dsnKeyLine matches a top-level-ish "dsn: value" YAML line (optionally under
+// source/target), whose value is a full DSN possibly embedding the password in
+// any of the four grammars.
+var dsnKeyLine = regexp.MustCompile(`(?i)^(\s*(?:- )?dsn\s*:\s*)`)
+
 // maskYAML replaces every injected credential with ****** so drafts can be
 // shown without echoing secrets; a protocol-violating literal password is
-// masked as a fallback too.
+// masked as a fallback too — both as a bare password[=:] field and inside a
+// dsn value (any recognized DSN grammar).
 func maskYAML(yamlText string, creds map[string]string) string {
 	for _, v := range creds {
 		if v != "" {
 			yamlText = strings.ReplaceAll(yamlText, v, "******")
 		}
 	}
-	return regexp.MustCompile(`(?i)(password[=:]\s*)([^\s"&]+)`).ReplaceAllString(yamlText, "${1}******")
+	lines := strings.Split(yamlText, "\n")
+	for i, ln := range lines {
+		if m := dsnKeyLine.FindStringSubmatchIndex(ln); m != nil {
+			val := ln[m[1]:]
+			// Sentinel DSNs must survive masking verbatim: the confirm flow
+			// rebuilds the executable config from this stored YAML and
+			// InjectCredentials needs the sentinel name to land the real
+			// password. Only protocol-violating plaintext gets masked here.
+			if strings.Contains(val, "__PWD_") {
+				continue
+			}
+			lines[i] = ln[:m[1]] + config.ReplaceDSNPassword(val, "******")
+		}
+	}
+	return regexp.MustCompile(`(?i)(password[=:]\s*)([^\s"&]+)`).ReplaceAllString(strings.Join(lines, "\n"), "${1}******")
 }
 
 // remainingPlaceholders lists placeholders with no injected value: the draft
@@ -560,7 +548,10 @@ func remainingPlaceholders(yamlText string, creds map[string]string) []string {
 }
 
 // yamlSlots lifts the generated YAML's key facts back into session slots —
-// deterministic parse, no extra LLM call.
+// deterministic parse, no extra LLM call. The source DSN is sanitized first:
+// slots are persisted to sessions.db, echoed back in the HTTP response and
+// replayed to the vendor LLM on later turns — none of those may carry a
+// plaintext password (ADR-0002).
 func yamlSlots(yamlText string) map[string]string {
 	var doc struct {
 		Source struct {
@@ -583,7 +574,7 @@ func yamlSlots(yamlText string) map[string]string {
 		return nil
 	}
 	slots := map[string]string{
-		"source_type": doc.Source.Type, "source_dsn": doc.Source.DSN,
+		"source_type": doc.Source.Type, "source_dsn": safeSlotDSN(doc.Source.DSN),
 		"source_schema": doc.Source.Schema, "channel": doc.Source.Channel,
 		"target_type": doc.Target.Type, "format": doc.Export.Format,
 		"target_dialect": doc.DDL.TargetDialect,
@@ -594,6 +585,19 @@ func yamlSlots(yamlText string) map[string]string {
 		}
 	}
 	return slots
+}
+
+// safeSlotDSN sanitizes a DSN before it lands in session slots. Sentinel DSNs
+// pass through verbatim (they carry no plaintext); recognized shapes get the
+// password replaced with the display mask; a shape ReplaceDSNPassword cannot
+// parse is returned unchanged — all four DSN grammars the tool connects with
+// (url / mysql-native / pg-kv / kv) are covered, so this is limited to truly
+// opaque strings such as sqlite/duckdb file paths, which hold no secret.
+func safeSlotDSN(dsn string) string {
+	if dsn == "" || strings.Contains(dsn, "__PWD_") {
+		return dsn
+	}
+	return config.ReplaceDSNPassword(dsn, "******")
 }
 
 // buildRouteUserMessage mirrors the eval harness message shape exactly.
@@ -683,10 +687,20 @@ func reconcileRouteWithSelectedProfiles(route aiRouteResult, src, tgt string) ai
 	}
 	route.MissingSlots = kept
 	// 连接缺口被界面选择补齐后，若没有其它缺口，就不再澄清。
-	// route=="clarify" 时无法据此推断场景，保留原判定交给生成段兜底。
-	if len(kept) == 0 && route.NeedsClarify && route.Route != "clarify" {
-		route.NeedsClarify = false
-		route.Reason = strings.TrimSpace(route.Reason + "（源/目标数据源已由界面选择，连接信息完备）")
+	if len(kept) == 0 && route.NeedsClarify {
+		switch {
+		case route.Route == "clarify" && (src != "" || tgt != ""):
+			// 路由器只回了一句 reason、没有任何可操作项（clarify_items 为
+			// 空）——界面已选数据源时不再把用户卡死在空澄清上，转交生成段：
+			// 确定性 builder 对缺槽给出结构化 missing_slots，比一句空 reason
+			// 可操作得多。
+			route.Route = "plan"
+			route.NeedsClarify = false
+			route.Reason = ""
+		case route.Route != "clarify":
+			route.NeedsClarify = false
+			route.Reason = strings.TrimSpace(route.Reason + "（源/目标数据源已由界面选择，连接信息完备）")
+		}
 	}
 	return route
 }

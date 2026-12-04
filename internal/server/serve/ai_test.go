@@ -89,7 +89,7 @@ func TestAIRouteHappyPath(t *testing.T) {
 		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
 	}
 	var resp struct {
-		OK     bool `json:"ok"`
+		OK     bool   `json:"ok"`
 		Route  string `json:"route"`
 		Result struct {
 			Reason string `json:"reason"`

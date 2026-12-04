@@ -95,10 +95,10 @@ type Spawner interface {
 }
 
 type Config struct {
-	Store      *service.JobStore
-	Spawner    Spawner
-	TempDir    string
-	DBPath     string
+	Store         *service.JobStore
+	Spawner       Spawner
+	TempDir       string
+	DBPath        string
 	HeartbeatPath string
 }
 

@@ -1,6 +1,7 @@
 package extractor
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -143,7 +144,7 @@ type mysqlPartition struct {
 
 // enrichMySQLPartitions reconstructs PARTITION BY definitions from
 // information_schema.partitions (best-effort; subpartitions are not rebuilt).
-func enrichMySQLPartitions(db *sql.DB, schema string, tables []*md.TableDef) {
+func enrichMySQLPartitions(ctx context.Context, db *sql.DB, schema string, tables []*md.TableDef) {
 	if len(tables) == 0 {
 		return
 	}
@@ -151,7 +152,7 @@ func enrichMySQLPartitions(db *sql.DB, schema string, tables []*md.TableDef) {
 	for _, t := range tables {
 		byName[t.TableName] = t
 	}
-	rows, err := db.Query(`
+	rows, err := db.QueryContext(ctx, `
 		SELECT table_name, partition_name, partition_method,
 		       COALESCE(partition_expression, ''), COALESCE(partition_description, '')
 		FROM information_schema.partitions

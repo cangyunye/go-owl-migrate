@@ -51,14 +51,26 @@ Examples:
 
 			objectTypes := profile.ObjectOrder
 			if len(args) == 2 {
-				objectTypes = []string{profile.CanonicalObjectName(args[1])}
+				name := profile.CanonicalObjectName(args[1])
+				if !profile.IsValidObject(name) {
+					return fmt.Errorf("unknown object type %q; valid types: %s",
+						args[1], strings.Join(profile.ObjectOrder, ", "))
+				}
+				objectTypes = []string{name}
 			}
 
+			printed := 0
 			for _, ot := range objectTypes {
 				spec, _ := extractor.GetQuerySpec(dialect, ot)
 				if spec == nil {
+					// Disabled or unsupported for this profile — say so instead
+					// of silently printing nothing for the requested object.
+					if len(objectTypes) == 1 {
+						fmt.Printf("--- %s: no active query in profile %q (disabled or unsupported) ---\n", ot, p.Name)
+					}
 					continue
 				}
+				printed++
 				fmt.Printf("--- %s (profile=%s, source=%s): %s [on_error=%s] ---\n",
 					dialect, p.Name, p.Source, ot, spec.EffectiveOnError(ot))
 				fmt.Println(strings.TrimSpace(spec.SQL))
@@ -66,6 +78,9 @@ Examples:
 					fmt.Printf("\n# fallback #%d:\n%s\n", i+1, strings.TrimSpace(fb))
 				}
 				fmt.Println()
+			}
+			if printed == 0 && len(args) != 2 {
+				fmt.Fprintf(os.Stderr, "Warning: profile %q has no active queries\n", p.Name)
 			}
 			return nil
 		},

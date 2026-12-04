@@ -21,27 +21,42 @@ import (
 // precedence: their declared family drives metadata/dialect/placeholder
 // normalization for agent-only types.
 func Family(dbType string) string {
+	f, _ := familyOf(dbType)
+	return f
+}
+
+// KnownFamily reports the wire family plus whether dbType is one of the
+// built-in product types or a registered owljdbc profile. Family's postgres
+// fallback for unknown names is a *behavior* default; callers that need to
+// distinguish "unknown dialect" (quoting probes, capability checks) use this.
+func KnownFamily(dbType string) (string, bool) { return familyOf(dbType) }
+
+func familyOf(dbType string) (string, bool) {
 	t := strings.ToLower(strings.TrimSpace(dbType))
 	if f := owljdbc.ProfileFamily(t); f != "" {
-		return f
+		return f, true
 	}
 	t = registry.Normalize(t)
 	switch {
 	case t == "panweidb" || strings.HasPrefix(t, "panweidb-") ||
 		t == "opengaussdb" || strings.HasPrefix(t, "opengaussdb-"):
-		return "postgres"
+		// PanWeiDB always uses the PostgreSQL wire protocol regardless of its
+		// -mysql/-oracle SQL-mode suffix.
+		return "postgres", true
 	case t == "mysql" || t == "mariadb" || strings.HasSuffix(t, "-mysql"):
-		return "mysql"
+		return "mysql", true
 	case t == "oracle" || strings.HasSuffix(t, "-oracle") || t == "dm" || t == "timesten":
 		// 达梦/TimesTen 走 Oracle 风格字典与绑定语义（agent 通道下由 sidecar
 		// 把 :N 改写为 JDBC 的 ?）。
-		return "oracle"
+		return "oracle", true
+	case t == "kingbase" || t == "greenplum" || strings.HasSuffix(t, "-postgres"):
+		return "postgres", true
 	case t == "sqlite3":
-		return "sqlite3"
+		return "sqlite3", true
 	case t == "duckdb":
-		return "duckdb"
+		return "duckdb", true
 	default:
-		return "postgres"
+		return "postgres", false
 	}
 }
 

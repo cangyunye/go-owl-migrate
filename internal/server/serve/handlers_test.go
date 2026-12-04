@@ -30,6 +30,7 @@ func newTestServer(t *testing.T) *Server {
 func doGet(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("GET", path, nil)
+	req.Host = "localhost:8080" // as the loopback-bound SPA would send it
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 	return w
@@ -38,6 +39,7 @@ func doGet(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
 func doJSON(t *testing.T, srv *Server, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "localhost:8080" // as the loopback-bound SPA would send it
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
