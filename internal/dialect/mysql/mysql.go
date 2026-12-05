@@ -170,6 +170,20 @@ func (MySQLDDLBuilder) BuildCreateTable(t *md.TableDef, opts dialect.BuildOption
 			ord[idx.ColumnName] = idx.OrdinalPosition
 		}
 	}
+	if len(pkCols) == 0 {
+		// PostgreSQL/Oracle metadata exposes the primary key as
+		// PrimaryKeys, not as an index named PRIMARY. Materialise it here:
+		// without a key MySQL rejects an AUTO_INCREMENT column (SERIAL ->
+		// auto-increment) and the target silently loses its primary key.
+		pks := append([]*md.PrimaryKeyDef(nil), t.GetPrimaryKeys()...)
+		sort.Slice(pks, func(i, j int) bool {
+			return pks[i].OrdinalPosition < pks[j].OrdinalPosition
+		})
+		for _, pk := range pks {
+			pkCols = append(pkCols, pk.ColumnName)
+			ord[pk.ColumnName] = pk.OrdinalPosition
+		}
+	}
 	sort.Slice(pkCols, func(i, j int) bool {
 		// Preserve key-column order from ordinal positions.
 		return ord[pkCols[i]] < ord[pkCols[j]]

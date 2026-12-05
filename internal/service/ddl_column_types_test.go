@@ -6,6 +6,7 @@ import (
 
 	"github.com/cangyunye/go-owl-migrate/internal/dialect"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
+	"github.com/cangyunye/go-owl-migrate/internal/registry"
 )
 
 func TestColumnTypesOverrideWins(t *testing.T) {
@@ -46,5 +47,38 @@ func TestColumnTypesOverrideWins(t *testing.T) {
 	out2 := QualifyTableTypes(tbl, opts2)
 	if out2.Columns[0].DataType != "float8" {
 		t.Errorf("case-insensitive lookup broken: %s", out2.Columns[0].DataType)
+	}
+}
+
+// Cross-family conversion (oracle -> postgres) must still honor a
+// ddl.column_types override. It used to be applied only on the same-family
+// QualifyTableTypes path, so Oracle -> PostgreSQL silently kept the mapped
+// type and ignored the user's override.
+func TestColumnTypesOverrideWinsAcrossFamilies(t *testing.T) {
+	src, err := registry.Get("oracle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgt, err := registry.Get("postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl := &md.TableDef{
+		TableSchema: "OWL_SRC", TableName: "EMP",
+		Columns: []*md.ColumnDef{
+			{TableSchema: "OWL_SRC", TableName: "EMP", ColumnName: "SAL", DataType: "NUMBER", DataPrecision: 8, DataScale: 2},
+			{TableSchema: "OWL_SRC", TableName: "EMP", ColumnName: "ENAME", DataType: "VARCHAR2", DataLength: 50},
+		},
+	}
+	opts := dialect.BuildOptions{
+		TargetDialect: "postgres",
+		ColumnTypes:   normalizeColumnTypes(map[string]string{"OWL_SRC.EMP.SAL": "numeric(20,4)"}),
+	}
+	out := ConvertTableTypes(tbl, src, tgt, opts)
+	if out.Columns[0].DataType != "numeric(20,4)" {
+		t.Errorf("cross-family column override missing: SAL=%s", out.Columns[0].DataType)
+	}
+	if out.Columns[1].DataType == "" {
+		t.Errorf("unrelated column lost its converted type")
 	}
 }

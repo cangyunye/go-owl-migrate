@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cangyunye/go-owl-migrate/internal/config"
+	"github.com/cangyunye/go-owl-migrate/internal/dbconn"
 	"github.com/cangyunye/go-owl-migrate/internal/dialect"
 	"github.com/cangyunye/go-owl-migrate/internal/generator"
 	md "github.com/cangyunye/go-owl-migrate/internal/metadata"
@@ -54,9 +55,21 @@ func ResolveSourceDialect(cfg *config.Config) string {
 func ConvertTableTypes(tbl *md.TableDef, src, tgt dialect.Dialect, opts dialect.BuildOptions) *md.TableDef {
 	cols := tbl.GetColumns()
 	newCols := make([]*md.ColumnDef, len(cols))
+	srcFamily, _ := dbconn.KnownFamily(src.Name())
+	tgtFamily, _ := dbconn.KnownFamily(tgt.Name())
 	for i, col := range cols {
 		nc := *col
 		nc.DataType = convertColumnType(col, src, tgt, opts)
+		// PostgreSQL has no IDENTITY-style flag for SERIAL: it is a
+		// nextval(...) default on a NOT NULL key column. Mapping it to the
+		// target's auto-increment is only safe when the target can express
+		// it (MySQL requires the auto column to be part of a key) and the
+		// serial column is the table's single-column primary key; the MySQL
+		// DDL builder below emits that PRIMARY KEY from tbl.PrimaryKeys.
+		if pgSerialToAutoIncrement(tbl, col, srcFamily, tgtFamily) {
+			nc.IsIdentity = "YES"
+			nc.IdentityGeneration = "BY DEFAULT"
+		}
 		// Source-dialect DEFAULT expressions (e.g. nextval(...), sysdate) are
 		// not portable across dialects; drop them on cross-dialect conversion.
 		nc.DefaultValue = ""
@@ -67,7 +80,33 @@ func ConvertTableTypes(tbl *md.TableDef, src, tgt dialect.Dialect, opts dialect.
 	return &cp
 }
 
+// pgSerialToAutoIncrement reports whether a PostgreSQL SERIAL column should
+// become the target's auto-increment column. Only a single-column primary key
+// is eligible: MySQL rejects AUTO_INCREMENT unless the column is a key, and
+// allows at most one such column per table.
+func pgSerialToAutoIncrement(tbl *md.TableDef, col *md.ColumnDef, srcFamily, tgtFamily string) bool {
+	if srcFamily != "postgres" || tgtFamily != "mysql" {
+		return false
+	}
+	def := strings.ToLower(strings.TrimSpace(col.DefaultValue))
+	if !strings.HasPrefix(def, "nextval(") {
+		return false
+	}
+	pks := tbl.GetPrimaryKeys()
+	if len(pks) != 1 {
+		return false
+	}
+	return strings.EqualFold(pks[0].ColumnName, col.ColumnName)
+}
+
 func convertColumnType(col *md.ColumnDef, src, tgt dialect.Dialect, opts dialect.BuildOptions) string {
+	// Per-column overrides win over everything else, including the
+	// cross-family LogicalType conversion (the same-family path already
+	// consults them in QualifyTableTypes).
+	if override, ok := dialect.ApplyColumnTypeOverride(col.TableSchema, col.TableName, col.ColumnName,
+		col.DataLength, col.DataPrecision, col.DataScale, opts); ok {
+		return override
+	}
 	if override, ok := dialect.ApplyTypeOverride(col.DataType, col.DataLength, col.DataPrecision, col.DataScale, opts); ok {
 		return override
 	}
