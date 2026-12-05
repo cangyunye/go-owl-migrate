@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,9 @@ func runRunnerScript(t *testing.T, base, pending, done, failed, fileName, cmd, a
 }
 
 func TestRenderRunnerMovesToDoneOnSuccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runner is a POSIX sh script; Windows has no sh in PATH")
+	}
 	base := t.TempDir()
 	pending := filepath.Join(base, "pending")
 	done := filepath.Join(base, "done")
@@ -75,6 +79,9 @@ func TestRenderRunnerMovesToDoneOnSuccess(t *testing.T) {
 }
 
 func TestRenderRunnerMovesToFailedOnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runner is a POSIX sh script; Windows has no sh in PATH")
+	}
 	base := t.TempDir()
 	pending := filepath.Join(base, "pending")
 	done := filepath.Join(base, "done")

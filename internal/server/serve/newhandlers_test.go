@@ -98,8 +98,8 @@ func TestHandler_ExportOffline_CSV(t *testing.T) {
 	csvContent := "EMPNO,ENAME,SAL\n7369,SMITH,800\n7499,ALLEN,1600\n"
 	os.WriteFile(filepath.Join(dataDir, "scott.emp.csv"), []byte(csvContent), 0644)
 
-	body := `{"data_dir":"` + dataDir + `","format":"csv"}`
-	w := doJSON(t, srv, "POST", "/api/v1/export/offline", body)
+	bodyBytes, _ := json.Marshal(map[string]string{"data_dir": dataDir, "format": "csv"})
+	w := doJSON(t, srv, "POST", "/api/v1/export/offline", string(bodyBytes))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body: %s", w.Code, w.Body.String())
 	}
@@ -121,8 +121,8 @@ func TestHandler_ExportOffline_CSVToSQL(t *testing.T) {
 	csvContent := "ID,NAME\n1,Alice\n2,Bob\n"
 	os.WriteFile(filepath.Join(dataDir, "public.users.csv"), []byte(csvContent), 0644)
 
-	body := `{"data_dir":"` + dataDir + `","format":"sql"}`
-	w := doJSON(t, srv, "POST", "/api/v1/export/offline", body)
+	bodyBytes, _ := json.Marshal(map[string]string{"data_dir": dataDir, "format": "sql"})
+	w := doJSON(t, srv, "POST", "/api/v1/export/offline", string(bodyBytes))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body: %s", w.Code, w.Body.String())
 	}

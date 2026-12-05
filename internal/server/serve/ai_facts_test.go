@@ -407,6 +407,11 @@ func newTestServerWithDatasources(t *testing.T, dir string) *Server {
 	srv.aiSessionsDir = t.TempDir()
 	srv.dsOnce = sync.Once{}
 	srv.aiOnce = sync.Once{}
+	t.Cleanup(func() {
+		if srv.aiStore != nil {
+			_ = srv.aiStore.Close()
+		}
+	})
 	return srv
 }
 

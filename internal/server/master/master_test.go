@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +219,9 @@ func TestMaster_StartJob_MissingType(t *testing.T) {
 }
 
 func TestKillProcess_TermsPromptly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX sleep and signals")
+	}
 	cmd := exec.Command("sleep", "30")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
@@ -238,6 +242,9 @@ func TestKillProcess_TermsPromptly(t *testing.T) {
 }
 
 func TestKillProcess_EscalatesToKill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX sh and signals")
+	}
 	old := killGrace
 	killGrace = 300 * time.Millisecond
 	t.Cleanup(func() { killGrace = old })

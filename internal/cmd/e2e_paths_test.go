@@ -125,6 +125,9 @@ func TestE2E_ConfigResolution_FallbackToHome(t *testing.T) {
 
 	origHome := os.Getenv("HOME")
 	t.Setenv("HOME", homeDir)
+	// os.UserHomeDir reads USERPROFILE on Windows; set it too so the home
+	// fallback is exercised there instead of the real user profile.
+	t.Setenv("USERPROFILE", homeDir)
 	t.Cleanup(func() { os.Setenv("HOME", origHome) })
 
 	emptyDir := t.TempDir()
@@ -186,6 +189,7 @@ func TestE2E_ServeDBPathIsolation(t *testing.T) {
 
 	origHome := os.Getenv("HOME")
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Cleanup(func() { os.Setenv("HOME", origHome) })
 
 	dbPath := paths.DBPath()
@@ -276,6 +280,7 @@ func TestE2E_HeartbeatUnderMigrateHome(t *testing.T) {
 
 	origHome := os.Getenv("HOME")
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Cleanup(func() { os.Setenv("HOME", origHome) })
 
 	hb := paths.HeartbeatPath()

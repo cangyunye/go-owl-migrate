@@ -28,7 +28,7 @@ const devPWDotenv = "testdata/db/.local-dev.env"
 func devEnv(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, k := range []string{"OWL_E2E_OB_ORACLE_DSN", "OWL_E2E_OB_MYSQL_DSN", "OWL_E2E_MYSQL_DSN", "OWL_E2E_PG_DSN", "OWL_E2E_DEV_PW"} {
+	for _, k := range []string{"OWL_E2E_OB_ORACLE_DSN", "OWL_E2E_OB_MYSQL_DSN", "OWL_E2E_MYSQL_DSN", "OWL_E2E_PG_DSN", "OWL_E2E_ORACLE_ADMIN_DSN", "OWL_E2E_DEV_PW"} {
 		if v := os.Getenv(k); v != "" {
 			out[k] = v
 		}
