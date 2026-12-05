@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -315,7 +316,7 @@ func (s *Server) handleJobExportFileDownload(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "job is not completed yet (status: "+job.Status+")")
 		return
 	}
-	name := filepath.Clean("/" + r.URL.Query().Get("name")) // 强制相对化，防穿越
+	name := r.URL.Query().Get("name")
 	full, ok := s.resolveJobArtifact(jobID, name)
 	if !ok {
 		writeError(w, http.StatusNotFound, "file not found")
@@ -325,18 +326,35 @@ func (s *Server) handleJobExportFileDownload(w http.ResponseWriter, r *http.Requ
 	http.ServeFile(w, r, full)
 }
 
+// cleanArtifactName normalizes a client-supplied download name using slash
+// separators only. filepath.Clean("/"+name) yields a leading backslash on
+// Windows, and the old TrimPrefix(name, "/") left it in place, so every
+// single-file download was rejected there. A backslash in the input is
+// treated as invalid (never normalized), which also blocks traversal.
+func cleanArtifactName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsRune(name, '\\') {
+		return "", false
+	}
+	raw := strings.TrimPrefix(path.Clean("/"+name), "/")
+	if raw == "" || raw == "." || path.Base(raw) != raw {
+		return "", false
+	}
+	return raw, true
+}
+
 // resolveJobArtifact maps a client-supplied relative file name onto a real file
 // inside one of the job's artifact dirs; anything escaping those dirs (or a
 // directory itself) is rejected. The name must be a single whitelisted artifact
 // file name — this is the guard that keeps job-internal files (config.yaml with
 // its decrypted DSNs, migrate_progress.json, …) out of the download path.
 func (s *Server) resolveJobArtifact(jobID, name string) (string, bool) {
-	raw := strings.TrimPrefix(name, "/")
-	if raw == "" || filepath.Base(raw) != raw || strings.ContainsAny(raw, `/\`) || !isArtifactFile(raw) {
+	raw, ok := cleanArtifactName(name)
+	if !ok || !isArtifactFile(raw) {
 		return "", false
 	}
 	for _, dir := range s.jobDataDirs(jobID) {
-		full := filepath.Join(dir, filepath.FromSlash(name))
+		full := filepath.Join(dir, filepath.FromSlash(raw))
 		cleanDir := filepath.Clean(dir)
 		if !strings.HasPrefix(filepath.Clean(full), cleanDir+string(os.PathSeparator)) {
 			continue
@@ -582,13 +600,12 @@ func (s *Server) handleStandaloneArtifactDownload(w http.ResponseWriter, r *http
 			"export.output_dir 指向受管目录，产物下载被拒绝；请改用独立的数据输出目录")
 		return
 	}
-	name := filepath.Clean("/" + r.URL.Query().Get("name"))
-	raw := strings.TrimPrefix(name, "/")
-	if raw == "" || filepath.Base(raw) != raw || strings.ContainsAny(raw, `/\`) || !isArtifactFile(raw) {
+	raw, ok := cleanArtifactName(r.URL.Query().Get("name"))
+	if !ok || !isArtifactFile(raw) {
 		writeError(w, http.StatusBadRequest, "invalid file name")
 		return
 	}
-	full := filepath.Join(dir, filepath.FromSlash(name))
+	full := filepath.Join(dir, filepath.FromSlash(raw))
 	info, err := os.Lstat(full)
 	if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		writeError(w, http.StatusNotFound, "file not found")

@@ -122,6 +122,15 @@ func (s *Server) handleMigratePreflight(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	// Export/DDL-only scenarios have no target database by design; the
+	// missing target is not a failure there.
+	switch service.DetectScenario(cfg) {
+	case "export", "export-ddl", "gen-select":
+		add("目标库", true, "当前场景不需要连接目标库，已跳过")
+		finish(true, warnings)
+		return
+	}
+
 	// Target reachable — sql-out mode never connects to a target, so skip it.
 	if r.URL.Query().Get("mode") == "sql-out" {
 		add("目标库", true, "SQL 输出模式不连接目标库，已跳过")

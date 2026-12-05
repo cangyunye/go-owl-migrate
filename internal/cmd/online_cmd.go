@@ -112,8 +112,11 @@ func runOnlineInit(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
+	// The generated changelog tables and triggers live on the SOURCE. The
+	// config's ddl.schema_mapping maps source -> target for the replay side
+	// only; applying it here would install the objects in the target schema
+	// (or fail outright when source and target are different servers).
 	opts := dialect.CDCOptions{
-		SchemaMapping:   cfg.DDL.SchemaMapping,
 		ChangelogPrefix: cfg.Online.CDC.ChangelogPrefix,
 	}
 

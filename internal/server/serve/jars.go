@@ -380,9 +380,16 @@ func (s *Server) handleUploadAgentJar(w http.ResponseWriter, r *http.Request) {
 	// Validate the archive structure before committing: the 2-byte magic only
 	// proves "some ZIP-ish content"; a truncated or corrupt JAR would sit in
 	// the driver dir until an agent launch fails cryptically.
-	if _, err := zip.OpenReader(tmpName); err != nil {
+	zr, err := zip.OpenReader(tmpName)
+	if err != nil {
 		_ = os.Remove(tmpName)
 		writeError(w, http.StatusBadRequest, "文件不是合法的 JAR/ZIP 归档: "+err.Error())
+		return
+	}
+	// Windows cannot rename a file that is still open; Close before commit.
+	if err := zr.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		writeError(w, http.StatusInternalServerError, "关闭 JAR 归档失败: "+err.Error())
 		return
 	}
 	if err := os.Rename(tmpName, dest); err != nil {

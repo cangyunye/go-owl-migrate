@@ -1,13 +1,11 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // acquireServeLock creates the lock atomically (O_CREATE|O_EXCL) and writes
@@ -52,16 +50,13 @@ func releaseServeLock(path string) {
 	os.Remove(path)
 }
 
-// processAlive probes the PID with signal 0 without delivering anything.
-// EPERM means the process exists but belongs to another user.
+// processAlive reports whether a PID belongs to a running process. The
+// platform probe lives in serve_lock_unix.go / serve_lock_windows.go because
+// signal 0 is not supported on Windows (it made every live lock owner look
+// dead, so two serve instances could run against one SQLite job store).
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = proc.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return processAliveOS(pid)
 }

@@ -60,6 +60,15 @@ func TestOnlineInitScriptGeneration(t *testing.T) {
 		if strings.Contains(s, "OWL_CHG_EMP") || strings.Contains(s, "owl_chg_emp") || strings.Contains(s, "OWL_SYNC_ROW_EMP") || strings.Contains(s, "owl_sync_row_emp") {
 			found = true
 		}
+		// online init generates SOURCE-side DDL. A source->target schema
+		// mapping must not leak into it: the changelog and triggers belong
+		// to SCOTT, not the target schema public.
+		if strings.Contains(strings.ToLower(s), "public") {
+			t.Errorf("source-side CDC script references the target schema:\n%s", s)
+		}
+		if !strings.Contains(s, "SCOTT") {
+			t.Errorf("source-side CDC script does not reference the source schema SCOTT:\n%s", s)
+		}
 	}
 	if !found {
 		t.Error("no EMP changelog/trigger found in generated scripts")

@@ -310,17 +310,23 @@ func reverseSQLFile(path string, header, prelude, closing []string) error {
 	if err != nil {
 		return err
 	}
-	defer src.Close()
 	spans, err := statementSpans(src)
 	if err != nil {
+		src.Close()
 		return err
 	}
+	// Windows refuses to delete or replace a file while any handle is open,
+	// so the source must be closed before the remove/rename below. The old
+	// defer left it open and every completed rollback file stayed in
+	// application order ("UNFINISHED RUN ... bottom up").
 	if len(spans) == 0 {
+		src.Close()
 		return os.Remove(path) // nothing was applied to this side
 	}
 	tmp := path + ".tmp"
 	dst, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
+		src.Close()
 		return err
 	}
 	defer os.Remove(tmp) // no-op once renamed
@@ -331,10 +337,12 @@ func reverseSQLFile(path string, header, prelude, closing []string) error {
 	for i := len(spans) - 1; i >= 0; i-- {
 		if _, err := src.Seek(spans[i][0], io.SeekStart); err != nil {
 			dst.Close()
+			src.Close()
 			return err
 		}
 		if _, err := io.CopyN(w, src, spans[i][1]-spans[i][0]); err != nil {
 			dst.Close()
+			src.Close()
 			return err
 		}
 		fmt.Fprintln(w)
@@ -344,13 +352,19 @@ func reverseSQLFile(path string, header, prelude, closing []string) error {
 	}
 	if err := w.Flush(); err != nil {
 		dst.Close()
+		src.Close()
 		return err
 	}
 	if err := dst.Sync(); err != nil {
 		dst.Close()
+		src.Close()
 		return err
 	}
 	if err := dst.Close(); err != nil {
+		src.Close()
+		return err
+	}
+	if err := src.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
