@@ -217,12 +217,16 @@ func (s *Server) jobDataDirs(jobID string) []string {
 }
 
 // isArtifactFile reports whether a regular file name is a downloadable data
-// artifact. Internal job files (config.yaml, migrate_progress.json, …) are
-// excluded by extension so they never surface as products.
+// artifact. Internal job files (config.yaml, migrate_progress.json, the
+// compare's diff.db, …) are excluded so they never surface as products: by
+// extension, and for JSON by name — only a report is a product.
 func isArtifactFile(name string) bool {
+	lower := strings.ToLower(name)
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".csv", ".tsv", ".xlsx", ".sql", ".txt":
+	case ".csv", ".tsv", ".xlsx", ".sql", ".txt", ".html":
 		return true
+	case ".json":
+		return strings.HasSuffix(lower, "_report.json")
 	}
 	return false
 }

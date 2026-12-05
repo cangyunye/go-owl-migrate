@@ -30,6 +30,10 @@ func TestOracle_ToLogicalType(t *testing.T) {
 		{"date is datetime", "DATE", 0, 0, 0, dialect.LBDatetime},
 		{"timestamp", "TIMESTAMP", 0, 0, 0, dialect.LBTimestamp},
 		{"timestamp tz", "TIMESTAMP WITH TIME ZONE", 0, 0, 0, dialect.LBTimestampTZ},
+		// all_tab_columns.data_type as the extractor reports it
+		{"timestamp with its precision", "TIMESTAMP(6)", 0, 0, 6, dialect.LBTimestamp},
+		{"timestamp tz with its precision", "TIMESTAMP(6) WITH TIME ZONE", 0, 0, 6, dialect.LBTimestampTZ},
+		{"timestamp local tz with its precision", "TIMESTAMP(3) WITH LOCAL TIME ZONE", 0, 0, 3, dialect.LBTimestampTZ},
 		{"clob", "CLOB", 0, 0, 0, dialect.LBCLOB},
 		{"blob", "BLOB", 0, 0, 0, dialect.LBBLOB},
 		{"raw", "RAW", 100, 0, 0, dialect.LBVarBinary},

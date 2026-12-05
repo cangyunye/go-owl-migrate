@@ -454,6 +454,45 @@ MySQL 兼容库填 `mysql`、PG 兼容库填 `postgres`）。`family` 与 `ddl.t
 | 语法错（如 MySQL 报双引号标识符错） | `family` 选错族；确认该库兼容的是 oracle/mysql/postgres 哪一族 |
 | 元数据抽取报列不存在（如 collation） | 属字典差异。内置方案已带降级 SQL；仍报错时可用 `owl-migrate profile dump <type> -o ~/.owl/migrate/profiles/<type>.yaml` 只覆写出错的那条查询，或在 Web「驱动与方案」页在线试跑定位（见 metadata-profiles.md） |
 
+## Diff（两库数据比对）`diff:` Section
+
+Optional section for `owl-migrate diff` (data comparison of two same-family
+databases) and `owl-migrate diff sync`. Full guide: [data-diff.md](data-diff.md).
+
+```yaml
+diff:
+  tables:
+    include: ["app.*"]                    # 左库表范围 glob（S.T / S.* / *.T / T_*）；右库按表名配对
+  keys:                                   # 覆盖比对键（默认 主键 → NOT NULL 唯一索引）
+    "app.orders": ["order_id", "seq"]
+  schema_mapping: {app: app_bak}          # 左 schema → 右 schema（schema 名不同时报错时才需要）
+  ignore_columns: ["updated_at"]          # 不参与比对的列（列名 glob；插入仍随行携带）
+  filters:                                # 两库同加的 WHERE 片段
+    "app.orders": "created_at >= '2026-01-01'"
+  batch_size: 2000                        # 键集分页批大小
+  max_workers: 4                          # 并发比对的表数
+  max_diff_rows_per_table: 100000         # 每表最多记录的差异条数；0 = 不限；缺省 = 100000
+  output_dir: "./output/diff/"            # 运行目录（diff.db 与报告）
+  report_formats: [json, html]            # json | html | csv | xlsx
+  snapshot: none                          # none | consistent（每侧一个可重复读事务）
+  reverify: false                         # 扫描后复核差异，剔除活库瞬时漂移
+  normalize:
+    time_precision: ""                    # "" 精确 | second | millisecond | microsecond | nanosecond
+    trim_char_spaces: false               # CHAR 尾空格不参与比对
+    json_semantic: false                  # JSON 按结构而非文本比较
+    float_epsilon: 0                      # >0 时 FLOAT/DOUBLE 相对容差
+  sync:                                   # owl-migrate diff sync 的默认安全开关（Web 端以请求为准）
+    allow_delete: false                   # 默认拒绝 DELETE
+    no_recheck: false                     # 写前复核（不推荐关闭）
+    no_backup: false                      # 回滚 SQL 留存
+    batch_size: 500                       # 每事务语句数
+    on_error: stop                        # stop | skip_row
+    disable_constraints: false
+    disable_triggers: false
+```
+
+`max_diff_rows_per_table` 是三态：**不写该键 = 默认上限 100000**；`0` = 明确不限；负数在配置校验时报错。
+
 ## Table Filtering
 
 The `ddl.table_filter` and `export.tables` sections support multi-level filtering:

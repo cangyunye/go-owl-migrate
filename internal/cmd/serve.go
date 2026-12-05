@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -305,7 +307,31 @@ func (s *execSpawner) Spawn(req master.SpawnRequest) (int, func() error, error) 
 	if err != nil {
 		return 0, nil, fmt.Errorf("find executable: %w", err)
 	}
+	args, err := s.execArgs(req)
+	if err != nil {
+		return 0, nil, err
+	}
 
+	cmd := exec.Command(exe, args...)
+	cmd.Stdout = os.Stdout
+	if req.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(os.Stderr, req.Stderr)
+	} else {
+		cmd.Stderr = os.Stderr
+	}
+	setSysProcAttr(cmd)
+
+	if err := cmd.Start(); err != nil {
+		return 0, nil, fmt.Errorf("start worker: %w", err)
+	}
+
+	return cmd.Process.Pid, cmd.Wait, nil
+}
+
+// execArgs is the worker command line of a job. A job type this build does
+// not know is refused: it used to fall through to migrate, which ran a
+// migration against whatever the config named as target.
+func (s *execSpawner) execArgs(req master.SpawnRequest) ([]string, error) {
 	// "export" is a parent command; the data export lives at "export data".
 	var args []string
 	switch req.JobType {
@@ -313,8 +339,14 @@ func (s *execSpawner) Spawn(req master.SpawnRequest) (int, func() error, error) 
 		args = []string{"export", "data"}
 	case "import":
 		args = []string{"import"}
-	default: // migrate
+	case "diff":
+		args = []string{"diff"}
+	case "diff-sync":
+		args = []string{"diff", "sync"}
+	case "migrate":
 		args = []string{"migrate"}
+	default:
+		return nil, fmt.Errorf("unsupported job type %q", req.JobType)
 	}
 
 	args = append(args,
@@ -349,20 +381,86 @@ func (s *execSpawner) Spawn(req master.SpawnRequest) (int, func() error, error) 
 		if req.TempDir != "" {
 			args = append(args, "--output", filepath.Join(req.TempDir, "data"))
 		}
+	case "diff":
+		// The run directory is the job's own; a resumed compare continues
+		// the interrupted run in the directory of the job it resumes.
+		if req.TempDir != "" {
+			args = append(args, "--output", req.TempDir)
+		}
+		if req.Resume {
+			args = append(args, "--resume")
+		}
+	case "diff-sync":
+		more, err := diffSyncArgs(s.tempDir, filepath.Dir(req.ConfigPath), req.DiffSync)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, more...)
 	}
+	return args, nil
+}
 
-	cmd := exec.Command(exe, args...)
-	cmd.Stdout = os.Stdout
-	if req.Stderr != nil {
-		cmd.Stderr = io.MultiWriter(os.Stderr, req.Stderr)
+// diffSyncArgs renders the flags of a sync worker. The differences of the
+// compare job's database are applied; everything the sync writes (rollback
+// files, scripts) goes to the job's own directory, like every job's output.
+func diffSyncArgs(root, jobDir string, d *master.DiffSyncJob) ([]string, error) {
+	if d == nil || strings.TrimSpace(d.Source) == "" {
+		return nil, errors.New("diff-sync job: the compare job is missing")
+	}
+	if !master.IsJobID(d.Source) {
+		return nil, fmt.Errorf("diff-sync job: %q is not a job id", d.Source)
+	}
+	dbPath := filepath.Join(root, d.Source, "diff.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil, fmt.Errorf("diff-sync job: the compare job %s has no diff database: %w", d.Source, err)
+	}
+	switch d.To {
+	case "right", "left", "merge":
+	default:
+		return nil, fmt.Errorf("diff-sync job: invalid destination %q: choose right, left or merge", d.To)
+	}
+	if d.OnError != "" && d.OnError != "stop" && d.OnError != "skip_row" {
+		return nil, fmt.Errorf("diff-sync job: invalid on_error %q: must be stop or skip_row", d.OnError)
+	}
+	args := []string{"--db", dbPath, "--to", d.To, "--yes"}
+	// Without --yes the command asks for a confirmation no worker can give.
+	if d.SQL {
+		args = append(args, "--sql-out", filepath.Join(jobDir, "sql"))
 	} else {
-		cmd.Stderr = os.Stderr
+		args = append(args, "--rollback-dir", jobDir)
 	}
-	setSysProcAttr(cmd)
-
-	if err := cmd.Start(); err != nil {
-		return 0, nil, fmt.Errorf("start worker: %w", err)
+	if len(d.Selection) > 0 {
+		selection := filepath.Join(jobDir, "selection.json")
+		if _, err := os.Stat(selection); err != nil {
+			return nil, fmt.Errorf("diff-sync job: the selection file is missing: %w", err)
+		}
+		args = append(args, "--selection", selection)
 	}
-
-	return cmd.Process.Pid, cmd.Wait, nil
+	if d.Conflict != "" {
+		args = append(args, "--conflict", d.Conflict)
+	}
+	if d.NewerColumn != "" {
+		args = append(args, "--newer-col", d.NewerColumn)
+	}
+	if d.AllowDelete {
+		args = append(args, "--allow-delete")
+	}
+	if d.Batch > 0 {
+		args = append(args, "--batch", strconv.Itoa(d.Batch))
+	}
+	if d.OnError != "" {
+		args = append(args, "--on-error", d.OnError)
+	}
+	for _, toggle := range []struct {
+		flag string
+		on   bool
+	}{
+		{"--no-recheck", d.NoRecheck}, {"--no-backup", d.NoBackup},
+		{"--disable-constraints", d.DisableConstraints}, {"--disable-triggers", d.DisableTriggers},
+	} {
+		if toggle.on {
+			args = append(args, toggle.flag)
+		}
+	}
+	return args, nil
 }

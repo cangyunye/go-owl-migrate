@@ -201,6 +201,29 @@ func loadYAML(data []byte) (*Config, error) {
 	return Load(f.Name())
 }
 
+// The per-table cap on stored differences is a tri-state: an absent key is
+// the shipped cap, 0 is "no cap", a negative value is a mistake. An int
+// could not tell the first two apart, and the cap was never applied.
+func TestDiffConfig_MaxDiffRowsPerTable(t *testing.T) {
+	cfg, err := loadYAML([]byte("metadata: {type: database}\nsource: {type: mysql, dsn: a}\ntarget: {type: mysql, dsn: b}\ndiff: {tables: {include: ['app.*']}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Diff.MaxDiffRowsPerTable != nil {
+		t.Errorf("absent key parsed as %d, want nil (the shipped cap)", *cfg.Diff.MaxDiffRowsPerTable)
+	}
+	cfg, err = loadYAML([]byte("metadata: {type: database}\nsource: {type: mysql, dsn: a}\ntarget: {type: mysql, dsn: b}\ndiff: {max_diff_rows_per_table: 0}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Diff.MaxDiffRowsPerTable == nil || *cfg.Diff.MaxDiffRowsPerTable != 0 {
+		t.Errorf("max_diff_rows_per_table: 0 parsed as %v, want an explicit 0", cfg.Diff.MaxDiffRowsPerTable)
+	}
+	if _, err := loadYAML([]byte("metadata: {type: database}\nsource: {type: mysql, dsn: a}\ntarget: {type: mysql, dsn: b}\ndiff: {max_diff_rows_per_table: -1}\n")); err == nil {
+		t.Error("a negative max_diff_rows_per_table must be rejected")
+	}
+}
+
 func TestPoolConfig_Parse(t *testing.T) {
 	yamlData := []byte(`
 metadata:

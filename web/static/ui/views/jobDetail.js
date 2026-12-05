@@ -1,5 +1,5 @@
 /* owl-migrate SPA · job detail view (ported from web/templates/job_detail.html) */
-import { statusBadge, escapeHtml } from '../util.js';
+import { statusBadge, escapeHtml, jobTypeLabel } from '../util.js';
 
 let ws = null;
 let pollTimer = null;
@@ -18,12 +18,14 @@ function cpStatus(s) {
 function renderInfo(job) {
     const el = document.getElementById('job-info');
     if (!el) return;
+    const extra = (job.type === 'diff' || job.type === 'diff-sync')
+        ? '<a class="btn-ghost btn-sm" href="#/diff">差异比对</a>' : '';
     el.innerHTML =
-        '<span>类型 <b>' + escapeHtml(job.type) + '</b></span>' +
+        '<span>类型 <b>' + escapeHtml(jobTypeLabel(job.type)) + '</b></span>' +
         '<span>状态 ' + statusBadge(job.status) + '</span>' +
         '<span>PID <b>' + escapeHtml(job.pid || '—') + '</b></span>' +
         '<span>创建 <b>' + escapeHtml(job.created_at || '') + '</b></span>' +
-        '<span>完成 <b>' + escapeHtml(job.finished_at || '—') + '</b></span>';
+        '<span>完成 <b>' + escapeHtml(job.finished_at || '—') + '</b></span>' + extra;
 }
 
 function renderButtons(status) {

@@ -77,3 +77,16 @@ source:
 - **配置页**类型下拉 = 内置方言 + `owljdbc.profiles` 注册的外部类型（`/scenarios` 返回时合并）；自定义类型的结构化弹窗字段不可靠，**直接把 DSN 粘到 DSN 框**。测试连接会带上表单的通道值。
 - **通道选择目前只能在 YAML**（`source.channel`/`target.channel`）：Web 表单尚未渲染通道下拉（前端预留了 `source_channel`/`target_channel` 字段读取逻辑）。
 - **数据源页**弹窗的类型下拉走 `/api/v1/dialects`，**仅内置方言**，注册类型与 dm/kingbase/timesten 不在其中。
+
+## 差异比对与同步（/api/v1/diff*）
+
+比对是 `diff` worker 任务（产物在 `<tempDir>/<jobId>/diff.db`），同步是 `diff-sync` worker 任务，复用任务/进度/WebSocket 体系（`GET /api/v1/jobs/{id}`、`/events`、`/ws`）。
+
+- `POST /api/v1/diff` — 启动比对。体 `{"left": {"type","dsn","schema"?}, "right": {...}, "options": {tables?, keys?, ignore_columns?, filters?, batch_size?, max_workers?, max_diff_rows_per_table?, report_formats?, snapshot?, reverify?, normalize?}}`；一侧缺省=当前配置的源/目标库；`dsn: "datasource:<名>"` 服务端解密。两侧必须同族（400 拒绝跨族）。`?from=<job>` 用该任务的配置发起全新比对；`?resume_from=<job>` 续跑中断任务。→ 201 job 描述符。
+- `POST /api/v1/diff-sync` — 启动同步。体 `{"source": "<比对 job id>", "to": "right|left|merge", "selection": {"all": true} 或 {"tables": [{"table", "types"?, "row_ids"?, "direction"?}]}, "conflict"?, "newer_column"?, "allow_delete"?, "sql"?, "batch"?, "on_error"?, "no_recheck"?, "no_backup"?, "disable_constraints"?, "disable_triggers"?, "pending_only"?}`。启动前即解析计划（无可同步差异→400）；同一比对同时只允许一个同步（409）。安全开关以本请求为准（不继承比对配置的 diff.sync 段）。`?resume_from=<同步 job>` 原样重发。→ 201。
+- `GET /api/v1/diff/{job}` — 报告：`{job(不含配置), ready, resume_of?, left, right, status, totals, tables:[表汇总+sync_counts], sync_jobs, continuations}`。
+- `GET /api/v1/diff/{job}/table?table=S.T` — 单表钻取：结果、比对列（左右列名/逻辑类型/角色）、结构差异、同步计数。
+- `GET /api/v1/diff/{job}/rows?table=S.T&type=&sync_status=&q=&limit=&offset=` — 差异行分页（limit ≤1000）。
+- `GET /api/v1/diff/{job}/sync/history?limit=` — 逐行同步审计。
+- `POST /api/v1/diff/{job}/sync/preview` — 同体解析计划，不碰数据库：`{plan:{selected,inserts,updates,deletes,skipped_deletes,tables[]}, to, left, right}`。
+- `GET /api/v1/diff/{job}/report/download?format=html|json|csv|xlsx|rows` — 报告下载（未生成过的格式现场导出；比对运行中 409）。

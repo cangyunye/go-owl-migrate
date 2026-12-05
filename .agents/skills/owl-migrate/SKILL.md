@@ -1,6 +1,6 @@
 ---
 name: owl-migrate
-description: 使用 owl-migrate 处理数据库迁移类任务。触发场景：把表/整库从一个数据库迁到另一个（Oracle/MySQL/PostgreSQL/OceanBase/GoldenDB/PanWeiDB/OpenGaussDB/SQLite/DuckDB，以及经 JDBC agent 通道接入的达梦 dm/金仓 Kingbase/TimesTen）、导出表结构/元数据、提取某用户下的表信息、导出表数据（CSV/INSERT SQL/Excel/TSV）、生成建表 DDL、把 CSV 导入目标库、生成 INSERT 脚本、分页拉取大表、配置数据源、测试连接、迁移预检、断点续传、在线增量迁移（CDC）、JDBC 连接通道（native/agent/auto）与 owljdbc.profiles 自定义类型注册。当用户提出数据库迁移、导出、导入、表结构提取或数据源配置需求时使用本技能。
+description: 使用 owl-migrate 处理数据库迁移类任务。触发场景：把表/整库从一个数据库迁到另一个（Oracle/MySQL/PostgreSQL/OceanBase/GoldenDB/PanWeiDB/OpenGaussDB/SQLite/DuckDB，以及经 JDBC agent 通道接入的达梦 dm/金仓 Kingbase/TimesTen）、导出表结构/元数据、提取某用户下的表信息、导出表数据（CSV/INSERT SQL/Excel/TSV）、生成建表 DDL、把 CSV 导入目标库、生成 INSERT 脚本、分页拉取大表、比较两个同族数据库的数据差异并选择性同步到任意一侧（owl-migrate diff / Web #/diff）、配置数据源、测试连接、迁移预检、断点续传、在线增量迁移（CDC）、JDBC 连接通道（native/agent/auto）与 owljdbc.profiles 自定义类型注册。当用户提出数据库迁移、导出、导入、表结构提取、数据比对同步或数据源配置需求时使用本技能。
 ---
 
 # owl-migrate 数据库迁移技能
@@ -30,7 +30,7 @@ owl-migrate 是本仓库的数据库迁移 CLI（+Web API）。核心模型：**
 - 故障诊断类（"迁移失败了"）→ 先取证：`./output/migration_report.json`、终端输出、失败表名；拿不到证据不猜。
 - 用户给了一串连接串但没说干什么 → 问意图，不要擅自开始迁移。
 
-**分类路由**：按要素 4 把请求归入下方七大场景，再按对应 SOP 执行。
+**分类路由**：按要素 4 把请求归入下方八大场景，再按对应 SOP 执行。
 
 ## 场景决策表
 
@@ -43,6 +43,7 @@ owl-migrate 是本仓库的数据库迁移 CLI（+Web API）。核心模型：**
 | **E. 把 CSV 导入目标库** | `import` | SOP-E |
 | **F. 配置与数据源**（生成配置/数据源 CRUD/连接测试/预检/校验） | `init` / `validate` / serve API | SOP-F |
 | **G. 在线增量迁移**（不停机） | `online init` → `online sync` | SOP-G |
+| **H. 两库数据比对与差异同步**（同族库逐行比对、选差异同步到任意一侧） | `diff` / `diff show` / `diff sync`（Web `#/diff`） | SOP-H |
 
 ## SOP 精要
 
@@ -95,12 +96,20 @@ owl-migrate 是本仓库的数据库迁移 CLI（+Web API）。核心模型：**
 3. `owl-migrate online sync`（持续回放；`--once` 单轮）；`online status` 看积压；`online archive` 归档。
 - 容错：`online.sync.on_error: skip|stop|retry`。前提：表有主键。
 
+### SOP-H 两库数据比对与差异同步（同族库）
+1. 前置：两侧同族；配置 `source`（左库/基库）+ `target`（右库），`metadata.type: database`；MySQL 的 schema 可由 DSN 库名兜底，PG/Oracle 必须给 `schema`。
+2. `owl-migrate diff -c diff.yaml`：逐表比对（键集分批，内存有界），产出 `diff.db` + 报告（json/html/csv/xlsx）。中断后 `--resume` 续跑；`--reverify` 可剔除活库瞬时漂移。
+3. 浏览：`owl-migrate diff show --db <diff.db> [--table S.T]`。表级状态 EQUAL/DIFFERENT/SCHEMA_DIFF/ONLY_LEFT/ONLY_RIGHT/NO_KEY/FAILED。
+4. 同步：`owl-migrate diff sync --db <diff.db> --to right|left|merge`。方向语义：`--to right` = 右库变同左库（仅左有→INSERT 右、仅右有→DELETE 右[需 --allow-delete]、值不同→UPDATE 右）。`merge` 永不删除，值不同按 `--conflict left|right|newer`。
+5. 安全防线（默认全开）：默认禁删；写前复核（目标行被外部改过→CONFLICT 跳过不覆盖）；回滚 SQL 自动留存（`rollback_<side>_*.sql`，正常结束为应用逆序）；外键拓扑排序；批事务+SAVEPOINT。预览用 `--dry-run`，只出脚本用 `--sql-out`。
+6. Web 端 `#/diff`：选两库 → 实时进度 → 表清单/单表钻取（差异行左右对照）→ 勾选行/表同步（预览精确 I/U/D + 目标库脱敏身份确认）→ 状态实时回写。API 见 references/web-api.md。
+
 ## 硬约束（必须遵守，不要答错）
 
 1. **无表级重命名**：仅 schema 级映射（`ddl.schema_mapping`），目标表名=源表名。用户要改名 → 说明限制，替代：导入后 RENAME，或预建目标表再 import。
 2. **数据源管理仅 Web API**（serve），CLI 没有 datasource add/list 子命令。
 3. **存储过程/函数不做语法改写**：functions/packages 只导出元数据与原始定义，转换需人工。
-4. **无两库数据比对**能力。
+4. **两库比对仅限同族数据库**（mysql/postgres/oracle 族内互比，sqlite3、duckdb 自比）；跨族在启动时拒绝。比对键必须有（主键/唯一索引/用户指定），否则该表只比结构与行数、无法逐行同步。文本键按字节精确匹配（不区分大小写的排序规则会把 `'abc'`/`'ABC'` 当两个键）。
 5. **表范围没有排除语法**："排除 xx 表"只能用白名单收敛；配置里的 `ddl.table_filter` 未接线，不要使用。**WHERE 条件导出已支持**（export.filters，v0.7.x），行数上限仍不支持。
 6. **目标方言只有 17 个内置**（oracle/postgres/mysql/sqlite3/duckdb/goldendb 系/oceanbase 系/panweidb 系/opengaussdb 系）。`dm`（达梦）、`kingbase`（金仓）、`timesten` 可作为**连接类型**使用（仅 agent 通道；金仓属 postgres 族、达梦/TimesTen 属 oracle 族），但**不能**填 `ddl.target_dialect` 或目标方言下拉——目标端指向兼容的内置方言。除此之外的库（如原生 GaussDB）不支持，明确告知并列清单。
 

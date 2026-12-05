@@ -16,6 +16,13 @@ func (OracleTypeMapper) Name() string { return "oracle" }
 
 func (OracleTypeMapper) ToLogicalType(rawType string, length, precision, scale int) dialect.LogicalType {
 	upper := strings.ToUpper(rawType)
+	// all_tab_columns spells a TIMESTAMP with its fractional precision —
+	// "TIMESTAMP(6)", "TIMESTAMP(6) WITH TIME ZONE" — which is data_scale.
+	if strings.HasPrefix(upper, "TIMESTAMP(") {
+		if i := strings.IndexByte(upper, ')'); i > 0 {
+			upper = "TIMESTAMP" + upper[i+1:]
+		}
+	}
 	switch {
 	case upper == "VARCHAR2" || upper == "NVARCHAR2":
 		return dialect.LogicalType{Base: dialect.LBVarchar, Length: length}

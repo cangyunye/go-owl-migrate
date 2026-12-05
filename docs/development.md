@@ -26,6 +26,8 @@ internal/
     geninsert.go             # owl-migrate gen-insert (hidden alias for export insert)
     import.go                # owl-migrate import — data import from CSV
     migrate_cmd.go           # owl-migrate migrate — end-to-end migration
+    diff_cmd.go              # owl-migrate diff — data compare + show/report/sync subcommands
+    e2e_diff_test.go         # (build tag: e2e) live three-dialect diff/sync closed loop
   metadata/                  # Core data types
     model.go                 # SchemaModel, TableDef, ColumnDef, PrimaryKeyDef, IndexDef,
                              # ForeignKeyDef, ViewDef, MViewDef, TriggerDef, FunctionDef,
@@ -35,6 +37,16 @@ internal/
       loader.go              # Loader — multi-file CSV reader → SchemaModel
       validator.go           # SchemaModel validator
     extractor/               # Live database metadata extraction (PG, MySQL, Oracle)
+  diff/                      # Data diff & sync engine (same-family databases)
+                             #   endpoint.go — two endpoints, pair validation, compare-key typing
+                             #   schema_diff.go — table pairing, key selection, structural issues
+                             #   compare.go + merge.go — keyset batches, hash-join per closed key range
+                             #   normalize.go — value canonicalization (decimal/time/LOB xxh3/JSON)
+                             #   store.go — diff.db (SQLite): row diffs, sync status, resume cursor
+                             #   sync.go + sync_exec.go — bidirectional sync, pre-image recheck,
+                             #                           FK ordering, SAVEPOINT batches
+                             #   sync_files.go — sync/rollback SQL scripts (reverse application order)
+                             #   report.go — JSON/HTML/XLSX/CSV reports
   dialect/                   # Dialect system (TypeMapper, DDLBuilder, DMLHelper, Features)
     dialect.go               # Interfaces: LogicalType, TypeMapper, IdentifierQuoter, Features,
                              # DDLBuilder, DMLHelper, Dialect (composed struct)
@@ -142,6 +154,9 @@ go test -v ./internal/transfer/exporter/
 # Single test function
 go test -run TestNewColumnDef -v
 go test -run TestParseColumns_Basic -v
+
+# Data diff & sync (live databases via build tag; MySQL/PG/Oracle containers)
+go test -tags e2e -run TestE2E_Diff_SyncClosedLoop ./internal/cmd/
 
 # Full test with coverage
 go test -coverprofile=coverage.out ./...

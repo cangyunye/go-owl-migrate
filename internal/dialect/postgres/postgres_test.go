@@ -27,6 +27,10 @@ func TestPostgres_ToLogicalType(t *testing.T) {
 		{"date", "DATE", 0, dialect.LBDate},
 		{"timestamp", "TIMESTAMP", 0, dialect.LBTimestamp},
 		{"timestamptz", "TIMESTAMPTZ", 0, dialect.LBTimestampTZ},
+		// information_schema.columns.data_type as the extractor reports it
+		{"timestamp without time zone", "timestamp without time zone", 0, dialect.LBTimestamp},
+		{"time without time zone", "time without time zone", 0, dialect.LBTime},
+		{"time with time zone", "time with time zone", 0, dialect.LBTime},
 		{"bytea", "BYTEA", 0, dialect.LBBLOB},
 		{"jsonb", "JSONB", 0, dialect.LBJSON},
 		{"uuid to varchar", "UUID", 0, dialect.LBVarchar},

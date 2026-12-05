@@ -32,6 +32,7 @@ Database migration tool for cross-database schema & data migration: Oracle, Post
 - **OceanBase dual-driver**: Oracle tenants over go-ora/TNS or obconnector-go MySQL wire; compat mode auto-probed and enforced
 - **Embedded dialects**: SQLite3, DuckDB — in-process databases, no external server needed
 - **Data migration & export**: Export source data to CSV / INSERT SQL / XLSX / TSV with cursor or offset pagination, import with batched transactions
+- **Data diff & bidirectional sync**: Row-by-row comparison of two same-family databases (keyset batching, composite keys, resume, reports) and reconciliation in either direction — deletes off by default, pre-image recheck before every write, rollback SQL kept per run (`owl-migrate diff`, Web `#/diff`)
 - **Web console (`owl-migrate serve`)**: Built-in SPA with Drivers & Metadata Profiles Hub (`#/drivers` — Java/`owl-agent.jar` health check, JDBC `.jar` upload, YAML editor + IR field cheat sheet + live dry-run sandbox), Native vs Agent capability guidance, encrypted reusable DataSources, AI Chat Router (`#/ai`), and isolated per-job artifact downloads
 - **Filtered export & column mapping**: per-table WHERE fragments (`export.filters` + `--where`) with a pre-flight conditional-COUNT gate, column projection/rename (`export.columns`, config order = output order), per-column type overrides (`ddl.column_types`)
 - **PostgreSQL COPY fast path**: `import.batch.use_copy` enables `COPY` bulk loads (auto-fallback to batched INSERT)

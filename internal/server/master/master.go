@@ -31,10 +31,58 @@ type SpawnRequest struct {
 	DBPath          string
 	ParentPID       int
 	TempDir         string
+	// DiffSync is what a job of type "diff-sync" applies; nil for the rest.
+	DiffSync *DiffSyncJob
 	// Stderr, when set, also receives the worker's stderr so the master can
 	// report the worker's own error message instead of only an exit status.
 	Stderr io.Writer
 }
+
+// DiffSyncJob is what a job of type "diff-sync" applies. The serve layer
+// validates it; the master files the selection next to the job config and
+// the spawner turns the rest into command flags. A compare (type "diff")
+// carries its settings in the job config's diff section and needs none of
+// this.
+type DiffSyncJob struct {
+	// Source is the id of the compare job whose differences are applied.
+	Source string `json:"source"`
+	// Selection is the JSON of what to apply (a diff.SyncSelection); empty
+	// applies every stored difference the direction resolves.
+	Selection json.RawMessage `json:"selection,omitempty"`
+	// To is where the differences go: right | left | merge.
+	To string `json:"to"`
+	// Conflict is the merge policy for value differences: left | right |
+	// newer (with NewerColumn).
+	Conflict    string `json:"conflict,omitempty"`
+	NewerColumn string `json:"newer_column,omitempty"`
+	// AllowDelete permits DELETE statements; without it deletes are skipped.
+	AllowDelete bool `json:"allow_delete"`
+	// SQL writes reviewable scripts instead of executing anything.
+	SQL bool `json:"sql"`
+	// Batch is the number of statements per transaction (0 = the default).
+	Batch int `json:"batch,omitempty"`
+	// OnError is stop | skip_row (empty = stop).
+	OnError string `json:"on_error,omitempty"`
+	// NoRecheck, NoBackup, DisableConstraints and DisableTriggers relax the
+	// safeguards of the sync; see owl-migrate diff sync.
+	NoRecheck          bool `json:"no_recheck"`
+	NoBackup           bool `json:"no_backup"`
+	DisableConstraints bool `json:"disable_constraints"`
+	DisableTriggers    bool `json:"disable_triggers"`
+}
+
+// IsJobID reports whether s can name a job directory: a bare name, not a
+// path. A sync's source comes from a request and is joined into a path, so
+// it must not be able to walk out of the jobs directory.
+func IsJobID(s string) bool {
+	if s == "" || strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
+		return false
+	}
+	return filepath.Base(s) == s
+}
+
+// maxSelectionBytes bounds the selection file a sync job may carry.
+const maxSelectionBytes = 32 << 20
 
 // tailBuffer retains only the last max bytes written to it, so capturing a
 // worker's stderr cannot grow unbounded over a long-running job. exec.Cmd.Wait
@@ -151,6 +199,7 @@ func (m *Master) handleStartJob(w http.ResponseWriter, r *http.Request) {
 		ResumeFrom      string          `json:"resume_from"`
 		SkipDDL         bool            `json:"skip_ddl"`
 		ContinueOnError bool            `json:"continue_on_error"`
+		DiffSync        *DiffSyncJob    `json:"diff_sync"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
@@ -159,6 +208,16 @@ func (m *Master) handleStartJob(w http.ResponseWriter, r *http.Request) {
 	if req.Type == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "type is required"})
 		return
+	}
+	if req.Type == "diff-sync" {
+		if req.DiffSync == nil || req.DiffSync.Source == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a diff-sync job needs diff_sync.source: the compare job whose differences are applied"})
+			return
+		}
+		if !IsJobID(req.DiffSync.Source) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "diff_sync.source must be a job id"})
+			return
+		}
 	}
 
 	jobID := "job-" + randomHex(8)
@@ -177,6 +236,20 @@ func (m *Master) handleStartJob(w http.ResponseWriter, r *http.Request) {
 		m.store.UpdateJobStatus(jobID, "failed")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write config: " + err.Error()})
 		return
+	}
+	// The sync worker reads what to apply from a file: a selection of many
+	// rows does not fit a command line.
+	if req.DiffSync != nil && len(req.DiffSync.Selection) > 0 {
+		if len(req.DiffSync.Selection) > maxSelectionBytes {
+			m.store.UpdateJobStatus(jobID, "failed")
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "diff_sync.selection is too large"})
+			return
+		}
+		if err := os.WriteFile(filepath.Join(jobDir, "selection.json"), req.DiffSync.Selection, 0o644); err != nil {
+			m.store.UpdateJobStatus(jobID, "failed")
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write selection: " + err.Error()})
+			return
+		}
 	}
 
 	// For resume, the worker reuses the original job's temp dir so it can read
@@ -200,6 +273,7 @@ func (m *Master) handleStartJob(w http.ResponseWriter, r *http.Request) {
 		DBPath:          m.dbPath,
 		ParentPID:       os.Getpid(),
 		TempDir:         workerTempDir,
+		DiffSync:        req.DiffSync,
 		Stderr:          stderr,
 	})
 	if err != nil {
@@ -287,7 +361,8 @@ func writeConfigYAML(rawJSON json.RawMessage, path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	// Decrypted DSNs: the worker must read it, nobody else needs to.
+	return os.WriteFile(path, data, 0600)
 }
 
 // killGrace is how long a cancelled worker gets to finish persisting its

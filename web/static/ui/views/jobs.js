@@ -1,5 +1,5 @@
 /* owl-migrate SPA · jobs list view (ported from web/templates/jobs.html) */
-import { statusBadge, escapeHtml } from '../util.js';
+import { statusBadge, escapeHtml, jobTypeLabel } from '../util.js';
 
 let allJobs = [];
 let currentFilter = 'all';
@@ -23,7 +23,7 @@ function renderTable() {
     }
     tbody.innerHTML = rows.map(j =>
         '<tr><td class="mono"><a href="#/jobs/' + encodeURIComponent(j.job_id) + '">' + escapeHtml(j.job_id) + '</a></td>' +
-        '<td class="mono">' + escapeHtml(j.type) + '</td>' +
+        '<td class="mono">' + escapeHtml(jobTypeLabel(j.type)) + '</td>' +
         '<td>' + statusBadge(j.status) + '</td>' +
         '<td class="mono" style="color:var(--text-2)">' + escapeHtml(j.pid || '—') + '</td>' +
         '<td class="mono" style="color:var(--text-2)">' + escapeHtml(j.created_at || '') + '</td>' +

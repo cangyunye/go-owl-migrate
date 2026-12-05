@@ -16,6 +16,7 @@ import { render as renderInsert } from './views/insert.js';
 import { render as renderMigrate } from './views/migrate.js';
 import { render as renderExport } from './views/export.js';
 import { render as renderImport } from './views/import.js';
+import { render as renderDiff } from './views/diff.js';
 import { render as renderExportMetadata } from './views/exportMetadata.js';
 import { render as renderMetadata } from './views/metadata.js';
 import { render as renderConfig } from './views/config.js';
@@ -49,6 +50,7 @@ const NAV = [
     { route: '/migrate', active: '/migrate', title: '迁移' },
     { route: '/export', active: '/export', title: '导出' },
     { route: '/import', active: '/import', title: '导入' },
+    { route: '/diff', active: '/diff', title: '差异比对' },
     { route: '/jobs', active: '/jobs', title: '任务' },
     { route: '/artifacts', active: '/artifacts', title: '产物' }
 ];
@@ -70,6 +72,8 @@ const routes = [
     { re: /^\/migrate$/, render: renderMigrate, active: '/migrate', title: '迁移' },
     { re: /^\/export$/, render: renderExport, active: '/export', title: '导出' },
     { re: /^\/import$/, render: renderImport, active: '/import', title: '导入' },
+    { re: /^\/diff$/, render: renderDiff, active: '/diff', title: '差异比对' },
+    { re: /^\/diff\/([^/]+)$/, render: renderDiff, active: '/diff', title: '差异比对' },
     { re: /^\/export-metadata$/, render: renderExportMetadata, active: '/export-metadata', title: '元数据导出' }
 ];
 

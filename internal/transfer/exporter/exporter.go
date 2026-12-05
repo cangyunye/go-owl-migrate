@@ -597,7 +597,8 @@ func (e *Exporter) fetchBatch(ctx context.Context, tbl *md.TableDef, columns []C
 	if err != nil {
 		return nil, nil, err
 	}
-	query := e.buildBatchQuery(tbl, colNames, quotedPKs, pkCols, len(lastVals) > 0, offset, where)
+	cursorVals, cursorToks := e.cursorBind(resolvePK, tbl, pkCols, lastVals)
+	query := e.batchQuery(tbl, colNames, quotedPKs, pkCols, cursorToks, len(lastVals) > 0, offset, where)
 	if e.logger != nil {
 		e.logger.Debug("exporter.fetch_batch",
 			zap.String("table", tbl.TableSchema+"."+tbl.TableName),
@@ -607,7 +608,7 @@ func (e *Exporter) fetchBatch(ctx context.Context, tbl *md.TableDef, columns []C
 		)
 	}
 
-	rows, err := e.db.QueryContext(ctx, query, lastVals...)
+	rows, err := e.db.QueryContext(ctx, query, cursorVals...)
 	if err != nil {
 		hint := ""
 		if len(pkCols) > 1 && len(lastVals) > 0 {
@@ -665,6 +666,39 @@ func (e *Exporter) fetchBatch(ctx context.Context, tbl *md.TableDef, columns []C
 	return results, newLast, nil
 }
 
+// cursorBind prepares the keyset cursor of one page: the values to bind and
+// what each is compared with. On Oracle a DATE or TIMESTAMP cursor must not
+// be bound as a time: go-ora sends a parameter whose type the statement does
+// not reveal as TIMESTAMP WITH TIME ZONE, the server reads it in the session
+// time zone (the client's), and a value handed back on the UTC clock then
+// moves by the client's offset — every page silently skips the rows of those
+// hours after its cursor. The value travels as text behind an explicit
+// conversion instead. Other families bind the time itself.
+func (e *Exporter) cursorBind(resolvePK func(string) string, tbl *md.TableDef, pkCols []string, lastVals []any) ([]any, []string) {
+	vals := make([]any, len(lastVals))
+	toks := make([]string, len(pkCols))
+	for i := range pkCols {
+		toks[i] = e.placeholder(i)
+	}
+	copy(vals, lastVals)
+	if !e.isOracle() {
+		return vals, toks
+	}
+	for i, v := range lastVals {
+		t, isTime := v.(time.Time)
+		if !isTime || i >= len(pkCols) {
+			continue
+		}
+		vals[i] = t.Format("2006-01-02 15:04:05.000000")
+		toks[i] = "TO_TIMESTAMP(" + e.placeholder(i) + ", 'YYYY-MM-DD HH24:MI:SS.FF6')"
+		if col := tbl.GetColumn(resolvePK(pkCols[i])); col != nil && strings.Contains(strings.ToUpper(col.DataType), "TIME ZONE") {
+			vals[i] = t.Format("2006-01-02 15:04:05.000000 -07:00")
+			toks[i] = "TO_TIMESTAMP_TZ(" + e.placeholder(i) + ", 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM')"
+		}
+	}
+	return vals, toks
+}
+
 func (e *Exporter) detectOraclePagination(ctx context.Context) {
 	e.oracleDetectOnce.Do(func() {
 		e.oracleLegacy = !dbconn.OracleSupportsRowLimiting(ctx, e.db)
@@ -675,12 +709,22 @@ func (e *Exporter) detectOraclePagination(ctx context.Context) {
 }
 
 func (e *Exporter) buildBatchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols []string, useCursor bool, offset int, where string) string {
+	toks := make([]string, len(pkCols))
+	for i := range pkCols {
+		toks[i] = e.placeholder(i)
+	}
+	return e.batchQuery(tbl, colNames, quotedPKs, pkCols, toks, useCursor, offset, where)
+}
+
+// batchQuery is buildBatchQuery with the comparison of each cursor value
+// given explicitly (see cursorBind).
+func (e *Exporter) batchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols, cursorToks []string, useCursor bool, offset int, where string) string {
 	selectList := strings.Join(colNames, ", ")
 	from := fmt.Sprintf("%s.%s", e.schemaIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
 	limit := e.limitClause()
 
 	if e.isOracle() && e.oracleLegacy {
-		return e.buildOracleLegacyQuery(selectList, from, colNames, quotedPKs, pkCols, useCursor, offset, where)
+		return e.legacyQuery(selectList, from, colNames, quotedPKs, pkCols, cursorToks, useCursor, offset, where)
 	}
 
 	// whereClause folds the user filter with the pagination predicate; the
@@ -709,13 +753,9 @@ func (e *Exporter) buildBatchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols
 
 	var cursor string
 	if len(pkCols) == 1 {
-		cursor = fmt.Sprintf("%s > %s", quotedPKs[0], e.placeholder(0))
+		cursor = fmt.Sprintf("%s > %s", quotedPKs[0], cursorToks[0])
 	} else {
-		placeholders := make([]string, len(pkCols))
-		for i := range pkCols {
-			placeholders[i] = e.placeholder(i)
-		}
-		cursor = fmt.Sprintf("(%s) > (%s)", orderBy, strings.Join(placeholders, ", "))
+		cursor = fmt.Sprintf("(%s) > (%s)", orderBy, strings.Join(cursorToks, ", "))
 	}
 	return fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s %s", selectList, from, whereClause(cursor), orderBy, limit)
 }
@@ -723,6 +763,16 @@ func (e *Exporter) buildBatchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols
 // buildOracleLegacyQuery renders Oracle 11g-compatible pagination using ROWNUM
 // wrappers instead of the 12c OFFSET/FETCH syntax.
 func (e *Exporter) buildOracleLegacyQuery(selectList, from string, colNames, quotedPKs, pkCols []string, useCursor bool, offset int, where string) string {
+	toks := make([]string, len(pkCols))
+	for i := range pkCols {
+		toks[i] = e.placeholder(i)
+	}
+	return e.legacyQuery(selectList, from, colNames, quotedPKs, pkCols, toks, useCursor, offset, where)
+}
+
+// legacyQuery is buildOracleLegacyQuery with the comparison of each cursor
+// value given explicitly (see cursorBind).
+func (e *Exporter) legacyQuery(selectList, from string, colNames, quotedPKs, pkCols, cursorToks []string, useCursor bool, offset int, where string) string {
 	n := e.cfg.PageSize
 	wherePart := ""
 	if where != "" {
@@ -744,13 +794,9 @@ func (e *Exporter) buildOracleLegacyQuery(selectList, from string, colNames, quo
 	if useCursor {
 		var cursor string
 		if len(pkCols) == 1 {
-			cursor = fmt.Sprintf("%s > %s", quotedPKs[0], e.placeholder(0))
+			cursor = fmt.Sprintf("%s > %s", quotedPKs[0], cursorToks[0])
 		} else {
-			placeholders := make([]string, len(pkCols))
-			for i := range pkCols {
-				placeholders[i] = e.placeholder(i)
-			}
-			cursor = fmt.Sprintf("(%s) > (%s)", orderBy, strings.Join(placeholders, ", "))
+			cursor = fmt.Sprintf("(%s) > (%s)", orderBy, strings.Join(cursorToks, ", "))
 		}
 		cursorPart := cursor
 		if where != "" {

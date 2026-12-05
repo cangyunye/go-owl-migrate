@@ -1,5 +1,5 @@
 /* owl-migrate SPA · home view (ported from web/templates/index.html) */
-import { statusBadge, escapeHtml } from '../util.js';
+import { statusBadge, escapeHtml, jobTypeLabel } from '../util.js';
 
 let recentTimer = null;
 
@@ -84,6 +84,11 @@ const FLOW_BOARD =
     +     '<span class="ac-body"><span class="ac-title">导入数据</span><span class="ac-desc">CSV → 目标库 · 断点续传</span></span>'
     +     '<span class="ac-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>'
     +   '</a>'
+    +   '<a href="#/diff" class="action-card">'
+    +     '<span class="ac-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="6" height="14" rx="1"/><rect x="16" y="5" width="6" height="14" rx="1"/><path d="M10 8h4"/><path d="M10 16h4"/></svg></span>'
+    +     '<span class="ac-body"><span class="ac-title">差异比对与同步</span><span class="ac-desc">同族两库逐行比对 · 选择差异双向同步</span></span>'
+    +     '<span class="ac-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>'
+    +   '</a>'
     + '</div>'
     /* 04 监控 */
     + '<div class="flow-stage stage-monitor">'
@@ -128,7 +133,7 @@ async function loadRecent() {
         }
         tbody.innerHTML = recent.map(j =>
             '<tr><td class="mono"><a href="#/jobs/' + encodeURIComponent(j.job_id) + '">' + escapeHtml(j.job_id) + '</a></td>' +
-            '<td class="mono">' + escapeHtml(j.type) + '</td>' +
+            '<td class="mono">' + escapeHtml(jobTypeLabel(j.type)) + '</td>' +
             '<td>' + statusBadge(j.status) + '</td>' +
             '<td class="mono" style="color:var(--text-2)">' + escapeHtml(j.created_at || '') + '</td>' +
             '<td class="mono" style="color:var(--text-2)">' + escapeHtml(j.finished_at || '—') + '</td></tr>'
@@ -156,7 +161,7 @@ async function loadSys() {
         if (lj && jobs && jobs.length) {
             const j = jobs[0];
             lj.innerHTML =
-                '<span class="mono" style="font-size:12px">' + escapeHtml(j.type) + '</span>&nbsp;' + statusBadge(j.status);
+                '<span class="mono" style="font-size:12px">' + escapeHtml(jobTypeLabel(j.type)) + '</span>&nbsp;' + statusBadge(j.status);
         }
     } catch (e) { /* best-effort */ }
 }

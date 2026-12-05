@@ -63,20 +63,38 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, jobType string
 	w.Write(respBody)
 }
 
-// launchJob submits the ACTIVE config as a job to the master. It carries the
-// agent-channel preflight (sidecar/driver jars resolved at launch, not mid-run)
-// and is shared by the HTTP job endpoints and the AI plan-confirm flow.
+// launchJob submits the ACTIVE config as a job to the master.
 func (s *Server) launchJob(jobType string, extra map[string]any) (int, []byte, error) {
 	if s.masterURL == "" {
 		return http.StatusServiceUnavailable, nil, fmt.Errorf("master IPC not configured")
 	}
-
 	s.mu.RLock()
 	cfgMap, err := configToMap(s.cfg)
 	sides := []config.DBConfig{s.cfg.Source, s.cfg.Target}
 	s.mu.RUnlock()
 	if err != nil {
 		return http.StatusInternalServerError, nil, fmt.Errorf("serialize config: %w", err)
+	}
+
+	// 每次 serve 任务产物独立成目录（见 execSpawner）：导出写入
+	// <jobDir>/data。独立导入任务若配置的 source_dir 缺失或为空，回退到最近
+	// 一次已完成导出任务的产物目录，保持"导出 → 导入"链路可用。
+	if jobType == "import" {
+		if dir := s.importFallbackSourceDir(); dir != "" {
+			setConfigImportSourceDir(cfgMap, dir)
+		}
+	}
+	return s.submitJob(jobType, cfgMap, sides, extra)
+}
+
+// submitJob posts a job to the master with an explicit config — the active
+// one for the scenario jobs, the compare job's for a diff sync. It carries
+// the agent-channel preflight (sidecar/driver jars resolved at launch, not
+// mid-run) and is shared by the HTTP job endpoints and the AI plan-confirm
+// flow. sides are the two connections the job opens.
+func (s *Server) submitJob(jobType string, cfgMap map[string]any, sides []config.DBConfig, extra map[string]any) (int, []byte, error) {
+	if s.masterURL == "" {
+		return http.StatusServiceUnavailable, nil, fmt.Errorf("master IPC not configured")
 	}
 
 	// agent 通道预检：解析每侧通道；选中 agent 时先备好 sidecar jar（缺失会
@@ -95,15 +113,6 @@ func (s *Server) launchJob(jobType string, extra map[string]any) (int, []byte, e
 		}
 		if _, ok := owljdbc.FindProfileJars(dbconn.AgentProfileType(strings.ToLower(strings.TrimSpace(side.Type))), owljdbc.JarSearchDirs(side.Agent.JarsDir)); !ok {
 			return http.StatusBadRequest, nil, fmt.Errorf("agent 通道缺少 %s 的 JDBC 驱动 jar（jars_dir=%s），请下载放入或调整 agent.jars_dir", side.Type, side.Agent.JarsDir)
-		}
-	}
-
-	// 每次 serve 任务产物独立成目录（见 execSpawner）：导出写入
-	// <jobDir>/data。独立导入任务若配置的 source_dir 缺失或为空，回退到最近
-	// 一次已完成导出任务的产物目录，保持"导出 → 导入"链路可用。
-	if jobType == "import" {
-		if dir := s.importFallbackSourceDir(); dir != "" {
-			setConfigImportSourceDir(cfgMap, dir)
 		}
 	}
 

@@ -238,6 +238,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/migrate/preflight", s.handleMigratePreflight)
 	mux.HandleFunc("POST /api/v1/export", s.handleStartExport)
 	mux.HandleFunc("POST /api/v1/import", s.handleStartImport)
+	mux.HandleFunc("POST /api/v1/diff", s.handleDiffStart)
+	mux.HandleFunc("POST /api/v1/diff-sync", s.handleDiffSyncStart)
+	mux.HandleFunc("GET /api/v1/diff/{job}", s.handleDiffReport)
+	mux.HandleFunc("GET /api/v1/diff/{job}/table", s.handleDiffTable)
+	mux.HandleFunc("GET /api/v1/diff/{job}/rows", s.handleDiffRows)
+	mux.HandleFunc("GET /api/v1/diff/{job}/sync/history", s.handleDiffSyncHistory)
+	mux.HandleFunc("POST /api/v1/diff/{job}/sync/preview", s.handleDiffSyncPreview)
+	mux.HandleFunc("GET /api/v1/diff/{job}/report/download", s.handleDiffReportDownload)
 	mux.HandleFunc("DELETE /api/v1/jobs/{id}", s.handleCancelJob)
 	mux.HandleFunc("GET /api/v1/scenarios", s.handleListScenarios)
 	mux.HandleFunc("GET /api/v1/scenarios/{name}", s.handleGetScenario)
@@ -401,6 +409,11 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []service.Job{}
 	}
+	// The stored config holds the decrypted DSNs the worker ran with; the
+	// browser only ever gets masked connection facts (ADR-0002).
+	for i := range jobs {
+		jobs[i].Config = ""
+	}
 	writeJSON(w, http.StatusOK, jobs)
 }
 
@@ -411,6 +424,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "job not found")
 		return
 	}
+	job.Config = "" // decrypted DSNs; see handleListJobs
 	writeJSON(w, http.StatusOK, job)
 }
 

@@ -15,6 +15,8 @@ Offline-first database migration tool for Oracle, PostgreSQL, MySQL, and derivat
 | [Agent 通道测试指南](agent-channel-testing-guide.md) | JDBC agent 通道（JVM sidecar）的用户测试方案：native 优先、agent 保底 |
 | [CSV Metadata Format](csv-format.md) | CSV file format for offline schema definition |
 | [Migration Pipeline](migration-pipeline.md) | End-to-end export/import pipeline, checkpoint/resume, error handling, encoding |
+| [数据差异比对与双向同步](data-diff.md) | 同族两库逐行比对（键集分批、断点续传）与双向差异同步：默认禁删、写前复核、回滚 SQL |
+
 | [Dialect & Type Mapping](dialect-mapping.md) | Supported dialects, type mapping system, database-specific behavior |
 | [Developer Guide](development.md) | Project structure, testing, extending dialects |
 | [Database Metadata Queries](database-metadata/index.md) | Full metadata query SQL reference per database type (Oracle, PostgreSQL, MySQL, DuckDB, SQLite3) |

@@ -20,6 +20,7 @@
 | validate | `validate` | `GET /metadata/validate` | ✅ csv 校验 | ✅ CLI smoke（真库模型 0 错误） | ✅ H1 | — |
 | full | `init -S full`（模板） | `/scenarios/{name}/build` | ✅ 场景构建 | — | — | — |
 | online 系列 | `online init/sync/archive/status` | **无 serve 接口** | ✅ 单测 | ◻️（需源端 CDC 触发器，专题外） | — | — |
+| diff（差异比对/同步） | `diff` / `diff show` / `diff report` / `diff sync` | `POST /api/v1/diff`（job）/`POST /api/v1/diff-sync`（job）+ `/diff/{id}` 读端点 | ✅ 单测（引擎/存储/同步/handler） | ✅ 三方言闭环（`TestE2E_Diff_SyncClosedLoop`：mysql/pg/oracle 容器） | ✅ handler 单测 | ✅ serve→master→worker 全链路（MySQL 容器：比对→浏览→预览→同步→复检→回滚脚本核对）+ 浏览器人工闭环 |
 
 ## 每场景证据与复现命令（真库 e2e）
 

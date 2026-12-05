@@ -505,6 +505,11 @@ func preserveUnmodeledFields(dst, base *config.Config, v map[string]string) {
 	if dst.Online.IsZero() && !base.Online.IsZero() {
 		dst.Online = base.Online
 	}
+	// The scenario forms have no diff fields either: a save from the web
+	// must not erase the diff section the YAML or the diff view holds.
+	if dst.Diff.IsZero() && !base.Diff.IsZero() {
+		dst.Diff = base.Diff
+	}
 	// Preserve per-endpoint tuning (timeouts, pools, adapter)
 	if dst.Source.Type != "" {
 		if dst.Source.ConnectTimeout == "" {

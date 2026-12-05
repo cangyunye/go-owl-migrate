@@ -132,3 +132,29 @@ CSV 模式产出 13 张规范表：tables / columns / primary_keys / indexes / f
 ## serve — Web 控制台
 
 `owl-migrate serve [--port 8080] [--host 127.0.0.1] [--token <t>]`。绑定非环回地址必须 `--token`。其余见 references/web-api.md。
+
+## owl-migrate diff（两库数据比对与差异同步）
+
+同族数据库两两比对（mysql/postgres/oracle 族内；sqlite3、duckdb 自比）。左库=基库（source），右库=target。
+
+### 命令与关键 flags
+
+- `owl-migrate diff -c diff.yaml [--tables S.T1,S.*] [--keys "S.T: id,seq"] [--where "S.T: cond"] [--ignore updated_at] [--batch-size 2000] [--workers 4] [--max-diffs 100000] [--snapshot none|consistent] [--reverify] [--fail-on-diff] [-o <dir>] [--db <path>] [--resume] [--report json,html,csv,xlsx]`
+- `owl-migrate diff show --db <diff.db> [--table S.T] [--type ONLY_LEFT,ONLY_RIGHT,MODIFIED] [--sync-status PENDING|SYNCED|NOOP|SKIPPED|CONFLICT|FAILED] [--q 文本] [--limit] [--offset]`
+- `owl-migrate diff report --db <diff.db> [--report json,html,csv,xlsx] [-o <dir>]`
+- `owl-migrate diff sync --db <diff.db> --to right|left|merge [--allow-delete] [--tables S.T,...] [--types ...] [--rows "S.T: id,id"] [--directions "S.T: l2r"] [--selection <file>] [--conflict left|right|newer --newer-col col] [--dry-run] [--sql-out <dir>] [--batch 500] [--on-error stop|skip_row] [--no-recheck] [--no-backup] [--disable-constraints] [--disable-triggers] [--yes]`
+
+### 表范围与键
+
+- 表范围 glob 语义与迁移一致（S.T / S.* / *.T / T_*，按左库 schema 匹配；右库按表名配对，schema 名可不同，`diff.schema_mapping` 可指定）。
+- 比对键优先级：`diff.keys` 用户指定 → 主键 → 第一个全列 NOT NULL 唯一索引 → 无键（NO_KEY，只比结构与行数）。
+
+### 产物路径
+
+- `<运行目录>/diff.db`（差异库：逐行差异、同步状态、断点游标）；默认 `./output/diff/<时间戳>/`，`-o`/`--db` 可指定。
+- 报告：`diff_report.json|.html|.xlsx`、`diff_summary.csv`、`diff_rows.csv`。
+- 同步：`rollback_<side>_<时间戳>.sql`（正常结束为应用逆序，自上而下执行）；`--sql-out` 时另有 `sync_<方向>_<时间戳>.sql`。
+
+### 配置（diff: 段）
+
+tables.include / keys / schema_mapping / ignore_columns / filters / batch_size / max_workers / max_diff_rows_per_table（0=不限）/ output_dir / report_formats / snapshot / reverify / normalize{time_precision,trim_char_spaces,json_semantic,float_epsilon} / sync{allow_delete,no_recheck,no_backup,batch_size,on_error,disable_constraints,disable_triggers}。详见 docs/data-diff.md。

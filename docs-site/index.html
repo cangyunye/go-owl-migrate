@@ -375,6 +375,7 @@ const DOCS = [
   { path:"csv-format.md", en:"CSV Metadata Format", zh:"CSV 元数据格式", cat:"config", desc:"离线 Schema 定义的 CSV 文件格式" },
   { path:"metadata-profiles.md", en:"Metadata Profiles (YAML)", zh:"元数据查询方案", cat:"metadata", desc:"每个数据库的元数据 SQL 与通用 IR 字段映射都在可观测、可覆写的 YAML 里：查看 / 试跑 / 只覆写一条查询 / 一份 YAML 接入新数据库" },
   { path:"migration-pipeline.md", en:"Migration Pipeline", zh:"迁移流水线", cat:"pipeline", desc:"端到端导出/导入流水线、断点续传、错误处理与编码" },
+  { path:"data-diff.md", en:"Data Diff & Sync", zh:"数据差异比对与双向同步", cat:"pipeline", desc:"同族两库逐行比对（键集分批、断点续传）与双向差异同步：默认禁删、写前复核、回滚 SQL，CLI 与 Web 双端" },
   { path:"filtered-export.md", en:"Filtered Export", zh:"条件导出与列映射", cat:"pipeline", desc:"WHERE 条件导出（条件 COUNT 门禁）、列投影/改名、按列类型转换" },
   { path:"dialect-mapping.md", en:"Dialect & Type Mapping", zh:"方言与类型映射", cat:"pipeline", desc:"支持的方言、类型映射体系与数据库特有行为" },
   { path:"online-migration.md", en:"Online Migration", zh:"在线增量迁移", cat:"pipeline", desc:"owl-migrate online 的触发器 CDC、回放与文件批次兜底设计（部分实现）" },

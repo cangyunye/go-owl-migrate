@@ -33,6 +33,7 @@ func (c *Config) MarshalYAML() (interface{}, error) {
 		Export     *ExportConfig    `yaml:"export,omitempty"`
 		Import     *ImportConfig    `yaml:"import,omitempty"`
 		Online     *OnlineConfig    `yaml:"online,omitempty"`
+		Diff       *DiffConfig      `yaml:"diff,omitempty"`
 		Extensions map[string]any   `yaml:"extensions,omitempty"`
 		Agent      *AgentConfig     `yaml:"agent,omitempty"`
 		OwlJDBC    *OwlJDBCConfig   `yaml:"owljdbc,omitempty"`
@@ -84,6 +85,10 @@ func (c *Config) MarshalYAML() (interface{}, error) {
 	if emit(!c.Online.isZero()) {
 		v := c.Online
 		m.Online = &v
+	}
+	if emit(!c.Diff.isZero()) {
+		v := c.Diff
+		m.Diff = &v
 	}
 	if len(c.Extensions) > 0 {
 		m.Extensions = c.Extensions
@@ -222,6 +227,7 @@ type Config struct {
 	Export     ExportConfig    `yaml:"export"`
 	Import     ImportConfig    `yaml:"import"`
 	Online     OnlineConfig    `yaml:"online"`
+	Diff       DiffConfig      `yaml:"diff,omitempty"`
 	Extensions map[string]any  `yaml:"extensions"`
 
 	// Agent holds global owljdbc channel defaults (jars discovery, JVM) that
@@ -783,6 +789,81 @@ func (o OnlineConfig) isZero() bool {
 		!o.Archive.Enabled && o.State.DB == "" && len(o.CDC.Tables) == 0
 }
 
+// DiffDefaultMaxDiffRows is the cap on stored differences per table when the
+// configuration names none: two unrelated large tables must not fill the
+// disk with differences. The cap is flagged in the report; 0 lifts it.
+const DiffDefaultMaxDiffRows = 100000
+
+// DiffConfig holds the two-database data comparison settings
+// (owl-migrate diff). source is the left ("基库") side and target the right
+// side; both must belong to the same wire family (MySQL ↔ MySQL, ...).
+type DiffConfig struct {
+	// Tables.Include selects the compared tables with the usual glob
+	// semantics (S.T / S.* / *.T / T_*), matched on both sides.
+	Tables        TableListConfig     `yaml:"tables,omitempty"`
+	Keys          map[string][]string `yaml:"keys,omitempty"`
+	SchemaMapping map[string]string   `yaml:"schema_mapping,omitempty"`
+	BatchSize     int                 `yaml:"batch_size,omitempty"`
+	MaxWorkers    int                 `yaml:"max_workers,omitempty"`
+	// MaxDiffRowsPerTable caps the differences stored per table; nil is the
+	// shipped cap, an explicit 0 no cap at all (a pointer tells the two
+	// apart).
+	MaxDiffRowsPerTable *int                `yaml:"max_diff_rows_per_table,omitempty"`
+	OutputDir           string              `yaml:"output_dir,omitempty"`
+	ReportFormats       []string            `yaml:"report_formats,omitempty"`
+	Snapshot            string              `yaml:"snapshot,omitempty"`
+	Reverify            bool                `yaml:"reverify,omitempty"`
+	IgnoreColumns       []string            `yaml:"ignore_columns,omitempty"`
+	Filters             map[string]string   `yaml:"filters,omitempty"`
+	Normalize           DiffNormalizeConfig `yaml:"normalize,omitempty"`
+	Sync                DiffSyncConfig      `yaml:"sync,omitempty"`
+}
+
+// DiffNormalizeConfig controls value canonicalization before comparison.
+// Every option is strict by default (exact, byte-for-byte).
+type DiffNormalizeConfig struct {
+	// TimePrecision aligns both sides to a fractional-second precision:
+	// second | millisecond | microsecond | nanosecond (empty = exact).
+	TimePrecision string `yaml:"time_precision,omitempty"`
+	// TrimCharSpaces ignores trailing blanks of CHAR columns.
+	TrimCharSpaces bool `yaml:"trim_char_spaces,omitempty"`
+	// JSONSemantic compares JSON columns by structure, not by text layout.
+	JSONSemantic bool `yaml:"json_semantic,omitempty"`
+	// FloatEpsilon > 0 compares FLOAT/DOUBLE with that relative tolerance.
+	FloatEpsilon float64 `yaml:"float_epsilon,omitempty"`
+}
+
+// DiffSyncConfig holds the safeguards of owl-migrate diff sync.
+type DiffSyncConfig struct {
+	// AllowDelete is off by default: a sync then only inserts and updates.
+	AllowDelete bool `yaml:"allow_delete,omitempty"`
+	// NoRecheck skips the pre-image recheck (not recommended).
+	NoRecheck bool `yaml:"no_recheck,omitempty"`
+	// NoBackup skips the rollback SQL of the rows a sync overwrites/deletes.
+	NoBackup bool `yaml:"no_backup,omitempty"`
+	// BatchSize is the number of statements per transaction (default 500).
+	BatchSize int `yaml:"batch_size,omitempty"`
+	// OnError: stop (default) | skip_row.
+	OnError string `yaml:"on_error,omitempty"`
+	// DisableConstraints / DisableTriggers relax the target for the sync
+	// (session-level where the database allows it).
+	DisableConstraints bool `yaml:"disable_constraints,omitempty"`
+	DisableTriggers    bool `yaml:"disable_triggers,omitempty"`
+}
+
+// IsZero reports whether the diff section carries no meaningful values.
+func (d DiffConfig) IsZero() bool { return d.isZero() }
+
+func (d DiffConfig) isZero() bool {
+	return d.Tables.isZero() && len(d.Keys) == 0 && len(d.SchemaMapping) == 0 && d.BatchSize == 0 &&
+		d.MaxWorkers == 0 && d.MaxDiffRowsPerTable == nil && d.OutputDir == "" && len(d.ReportFormats) == 0 &&
+		d.Snapshot == "" && !d.Reverify && len(d.IgnoreColumns) == 0 && len(d.Filters) == 0 &&
+		d.Normalize == (DiffNormalizeConfig{}) && d.Sync == (DiffSyncConfig{})
+}
+
+// ValidDiffReportFormats lists the report formats owl-migrate diff can write.
+var ValidDiffReportFormats = map[string]bool{"json": true, "csv": true, "html": true, "xlsx": true}
+
 // Load reads and validates a YAML config file.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -902,6 +983,35 @@ func (c *Config) ApplyDefaults() {
 	if !c.Online.isZero() {
 		c.applyOnlineDefaults()
 	}
+	if !c.Diff.isZero() {
+		c.applyDiffDefaults()
+	}
+}
+
+// applyDiffDefaults fills the diff section's unset fields with the shipped
+// defaults. Called only when the section is configured (see ApplyDefaults).
+func (c *Config) applyDiffDefaults() {
+	if c.Diff.BatchSize <= 0 {
+		c.Diff.BatchSize = 2000
+	}
+	if c.Diff.MaxWorkers <= 0 {
+		c.Diff.MaxWorkers = 4
+	}
+	if c.Diff.OutputDir == "" {
+		c.Diff.OutputDir = "./output/diff/"
+	}
+	if len(c.Diff.ReportFormats) == 0 {
+		c.Diff.ReportFormats = []string{"json", "html"}
+	}
+	if c.Diff.Snapshot == "" {
+		c.Diff.Snapshot = "none"
+	}
+	if c.Diff.Sync.BatchSize <= 0 {
+		c.Diff.Sync.BatchSize = 500
+	}
+	if c.Diff.Sync.OnError == "" {
+		c.Diff.Sync.OnError = "stop"
+	}
 }
 
 // applyOnlineDefaults fills the online section's unset fields with the shipped
@@ -999,6 +1109,11 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("invalid online.sync.on_error %q: must be skip/stop/retry", c.Online.Sync.OnError)
 	}
+	if !c.Diff.isZero() {
+		if err := c.validateDiff(); err != nil {
+			return err
+		}
+	}
 	if c.AI != (AIConfig{}) {
 		a := c.AI
 		a.ApplyDefaults()
@@ -1015,6 +1130,45 @@ func (c *Config) validate() error {
 		if a.MaxTokens <= 0 || a.ContextWindow <= 0 || a.MaxRepairRounds <= 0 {
 			return fmt.Errorf("ai.max_tokens / ai.context_window / ai.max_repair_rounds must be positive")
 		}
+	}
+	return nil
+}
+
+// validateDiff checks the diff section's own fields. Both endpoints being
+// configured and of the same wire family is verified here for the config
+// file and at run time (same-family needs dbconn, which imports config).
+func (c *Config) validateDiff() error {
+	for _, side := range []struct {
+		name string
+		cfg  DBConfig
+	}{{"source (left)", c.Source}, {"target (right)", c.Target}} {
+		if strings.TrimSpace(side.cfg.Type) == "" {
+			return fmt.Errorf("diff: %s.type is required", side.name)
+		}
+		if strings.TrimSpace(side.cfg.DSN) == "" {
+			return fmt.Errorf("diff: %s.dsn is required", side.name)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Diff.Snapshot)) {
+	case "", "none", "consistent":
+	default:
+		return fmt.Errorf("invalid diff.snapshot %q: must be none or consistent", c.Diff.Snapshot)
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Diff.Sync.OnError)) {
+	case "", "stop", "skip_row":
+	default:
+		return fmt.Errorf("invalid diff.sync.on_error %q: must be stop or skip_row", c.Diff.Sync.OnError)
+	}
+	for _, f := range c.Diff.ReportFormats {
+		if !ValidDiffReportFormats[strings.ToLower(strings.TrimSpace(f))] {
+			return fmt.Errorf("invalid diff.report_formats entry %q: must be one of %v", f, mapKeys(ValidDiffReportFormats))
+		}
+	}
+	if c.Diff.BatchSize < 0 || c.Diff.MaxWorkers < 0 || c.Diff.Sync.BatchSize < 0 {
+		return fmt.Errorf("diff: batch_size / max_workers / sync.batch_size must be positive")
+	}
+	if c.Diff.MaxDiffRowsPerTable != nil && *c.Diff.MaxDiffRowsPerTable < 0 {
+		return fmt.Errorf("diff.max_diff_rows_per_table must be 0 (no cap) or more")
 	}
 	return nil
 }

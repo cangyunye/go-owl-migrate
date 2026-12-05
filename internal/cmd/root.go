@@ -109,6 +109,7 @@ func init() {
 	rootCmd.AddCommand(profileCmd())
 	rootCmd.AddCommand(exportMetadataCmd())
 	rootCmd.AddCommand(serveCmd())
+	rootCmd.AddCommand(diffCmd())
 	rootCmd.AddCommand(onlineCmd())
 	rootCmd.AddCommand(preflightCmd())
 }

@@ -4,7 +4,7 @@
    可单任务打包下载（tar.gz / zip）。没有任务归属的历史文件放在
    「未归属任务」区，按文件单独下载。 */
 
-import { statusBadge, escapeHtml } from '../util.js';
+import { statusBadge, escapeHtml, jobTypeLabel } from '../util.js';
 
 let timer = null;
 
@@ -41,7 +41,7 @@ async function loadArtifacts() {
             const base = '/api/v1/jobs/' + encodeURIComponent(j.job_id) + '/artifacts/download';
             return '<tr>'
                 + '<td class="mono"><a href="#/jobs/' + encodeURIComponent(j.job_id) + '">' + escapeHtml(j.job_id) + '</a></td>'
-                + '<td class="mono">' + escapeHtml(j.type) + '</td>'
+                + '<td class="mono">' + escapeHtml(jobTypeLabel(j.type)) + '</td>'
                 + '<td>' + statusBadge(j.status) + '</td>'
                 + '<td class="mono">' + escapeHtml(String(j.file_count)) + (j.has_sql ? ' <span class="badge">含 SQL</span>' : '') + '</td>'
                 + '<td class="mono">' + escapeHtml(human(j.total_size)) + '</td>'

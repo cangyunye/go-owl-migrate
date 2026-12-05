@@ -37,9 +37,11 @@ func (PGTypeMapper) ToLogicalType(rawType string, length, precision, scale int) 
 		return dialect.LogicalType{Base: dialect.LBBoolean}
 	case upper == "DATE":
 		return dialect.LogicalType{Base: dialect.LBDate}
-	case upper == "TIME":
+	// information_schema.columns spells the temporal types out in full
+	// ("timestamp without time zone", "time without time zone").
+	case upper == "TIME" || upper == "TIME WITHOUT TIME ZONE" || upper == "TIME WITH TIME ZONE" || upper == "TIMETZ":
 		return dialect.LogicalType{Base: dialect.LBTime}
-	case upper == "TIMESTAMP":
+	case upper == "TIMESTAMP" || upper == "TIMESTAMP WITHOUT TIME ZONE":
 		return dialect.LogicalType{Base: dialect.LBTimestamp}
 	case upper == "TIMESTAMPTZ" || upper == "TIMESTAMP WITH TIME ZONE":
 		return dialect.LogicalType{Base: dialect.LBTimestampTZ}

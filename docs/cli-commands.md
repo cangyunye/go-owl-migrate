@@ -516,6 +516,64 @@ By default, a JSON report is written to `./output/migration_report.json`:
 }
 ```
 
+## owl-migrate diff
+
+Compare the data of two databases of the same family table by table and
+reconcile the differences. `source` is the left ("基库") database, `target`
+the right one. See [docs/data-diff.md](data-diff.md) for the full guide.
+
+```
+Usage:
+  owl-migrate diff [flags]              compare + write reports
+  owl-migrate diff show [flags]         browse diff.db (tables or rows)
+  owl-migrate diff report [flags]       re-export reports from diff.db
+  owl-migrate diff sync [flags]         apply recorded differences
+
+Compare flags:
+      --tables string        comma-separated tables to compare (S.T / S.* / *.T / glob)
+      --keys string          compare-key overrides: "SCHEMA.TABLE: col1,col2" (';' separated)
+      --where string         filtered comparison: "PATTERN: where-fragment", comma-separated
+      --ignore string        comma-separated column patterns excluded from comparison
+  -o, --output string        run directory for diff.db and the reports
+      --db string            explicit diff.db path (created, or resumed with --resume)
+      --resume               continue an interrupted run
+      --report string        comma-separated report formats: json,html,csv,xlsx (default json,html)
+      --workers int          tables compared concurrently (default 4)
+      --batch-size int       keyset batch size (default 2000)
+      --max-diffs int        stored differences per table, 0 = unlimited (default 100000)
+      --snapshot string      none (default) | consistent (one repeatable-read transaction per side)
+      --reverify             re-read every listed difference after the scan and drop transient ones
+      --fail-on-diff         exit with code 3 when any difference is found (for CI)
+
+diff show flags:  --db --table --type ONLY_LEFT,ONLY_RIGHT,MODIFIED --sync-status --q --limit --offset
+diff report flags: --db -o --report
+diff sync flags:
+      --to string            right | left | merge (required)
+      --tables string        comma-separated table keys to limit the sync to
+      --types string         comma-separated ONLY_LEFT,ONLY_RIGHT,MODIFIED
+      --rows string          individual differences: "S.T: id,id; S2.T2: id"
+      --directions string    per-table direction override: "S.T: l2r; S2.T2: r2l"
+      --selection string     JSON file naming what to apply (what owl-migrate serve writes)
+      --conflict string      merge policy for modified rows: left (default) | right | newer
+      --newer-col string     merge --conflict newer: the column whose later value wins
+      --allow-delete         permit DELETE statements (off by default)
+      --dry-run              only show what would be applied
+      --sql-out string       write SQL scripts (plus rollback) instead of executing
+      --batch int            statements per transaction (default 500)
+      --on-error string      stop (default) | skip_row
+      --no-recheck           skip the pre-image recheck before UPDATE/DELETE (not recommended)
+      --no-backup            do not write rollback SQL
+      --disable-constraints  relax foreign keys on the destination for the sync
+      --disable-triggers     disable triggers on the destination for the sync
+      --yes                  skip the confirmation prompt
+```
+
+Every value is read back from the source database at sync time, a destination
+row that changed since the compare is reported as CONFLICT instead of being
+overwritten, and the undo of everything applied is written to
+`rollback_<side>_<timestamp>.sql` (reverse application order; a finished run
+executes top to bottom).
+
 ## owl-migrate profile
 
 Inspect, export, validate, and live-test YAML metadata query & canonical IR (`SchemaModel`) mapping profiles. Every SQL-catalog database (MySQL, Oracle, PostgreSQL, GoldenDB MySQL/Oracle, OceanBase, Dameng, and custom JDBC databases) executes directly from these profiles — see [元数据查询方案（YAML Profile）](metadata-profiles.md) for the file format.

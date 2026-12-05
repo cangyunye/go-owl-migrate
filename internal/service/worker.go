@@ -30,6 +30,12 @@ func (pw *ProgressWriter) WriteExportComplete(schema, table string, rows int64) 
 	return pw.store.WriteCheckpoint(pw.jobID, schema, table, true, rows, false, 0, "", "")
 }
 
+// WriteDiffComplete records that a compare finished one table.
+func (pw *ProgressWriter) WriteDiffComplete(schema, table string, leftRows, rightRows, diffs int64) error {
+	return pw.store.WriteEvent(pw.jobID, "diff_complete", schema, table, leftRows+rightRows,
+		fmt.Sprintf("compared %d ↔ %d rows, %d differences", leftRows, rightRows, diffs))
+}
+
 func (pw *ProgressWriter) WriteImportComplete(schema, table string, rows, skipped int64, errMsg string) error {
 	status := "SUCCESS"
 	if errMsg != "" {

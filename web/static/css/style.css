@@ -1526,3 +1526,39 @@ button:focus-visible, a:focus-visible, .tab:focus-visible, .nav-link:focus-visib
 .summary-kv-k { font-size: 11.5px; color: var(--text-2); }
 .summary-kv-v { font-size: 13px; font-weight: 600; margin-top: 2px; word-break: break-all; }
 
+/* ── diff view (#/diff, #/diff/<job>) ──────────────────────────── */
+.diff-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.diff-side { border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 12px 14px 2px; background: var(--bg-inset); }
+.diff-side-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 12px; }
+.diff-side-head span { font-size: 12px; color: var(--text-3); }
+.diff-advanced { margin: 4px 0 16px; }
+.diff-advanced > summary { cursor: pointer; font-size: 13px; color: var(--text-2); padding: 8px 0; }
+.diff-advanced[open] > summary { color: var(--text); }
+.diff-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.diff-two textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: var(--r-ctl); border: 1px solid var(--border-strong); background: var(--bg-inset); color: var(--text); font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.diff-nums { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+.diff-nums > label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.diff-nums input { width: 190px; }
+.diff-syncbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 10px 12px; margin-bottom: 12px; border: 1px dashed var(--border); border-radius: var(--r-ctl); font-size: 12.5px; color: var(--text-2); }
+.diff-syncbar > label:not(.check) { display: inline-flex; align-items: center; gap: 6px; }
+.diff-syncbar select { padding: 4px 26px 4px 9px; font-size: 12px; }
+.diff-syncbar input[type="text"] { padding: 5px 9px; font-size: 12px; width: 210px; }
+.data-table th.num, .data-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.diff-nleft { color: var(--green); }
+.diff-nright { color: var(--red); }
+.diff-nmod { color: var(--amber); }
+.diff-synccell { font-size: 12px; max-width: 280px; }
+.diff-tables tbody tr:not(.diff-notice) td { vertical-align: top; }
+.diff-tables .field-help { margin: 2px 0 0; }
+tr.diff-notice td { padding-top: 0 !important; font-size: 12px; color: var(--text-3); line-height: 1.6; background: transparent !important; }
+tr.diff-notice:hover td { background: transparent !important; }
+.diff-rows td.diff-cell { max-width: 340px; overflow-wrap: anywhere; }
+.diff-rows .diff-chg { background: var(--amber-dim); }
+.diff-null { color: var(--text-3); font-style: italic; }
+.diff-colname { color: var(--cyan); margin-right: 6px; }
+.diff-rowact { white-space: nowrap; }
+.diff-rowact .btn-sm + .btn-sm { margin-left: 6px; }
+.diff-bottom { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.diff-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.diff-plan { margin: 10px 0 4px; }
+.diff-note-danger { color: var(--red); border-left-color: var(--red); background: var(--red-dim); }

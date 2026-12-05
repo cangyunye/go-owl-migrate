@@ -35,6 +35,13 @@ export function statusBadge(s) {
     return '<span class="' + m[0] + '" title="' + escapeHtml(s) + '"><span class="status-dot' + (m[1] ? ' pulse' : '') + '"></span>' + label + '</span>';
 }
 
+/* Job types as the lists name them; the raw value stays the fallback. */
+const JOB_TYPE_LABELS = { migrate: '迁移', export: '导出', import: '导入', diff: '差异比对', 'diff-sync': '差异同步' };
+
+export function jobTypeLabel(t) {
+    return JOB_TYPE_LABELS[t] || t;
+}
+
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
 
 /* modalFocus keeps Tab cycling inside a dialog overlay and restores focus to
