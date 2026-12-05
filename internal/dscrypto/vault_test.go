@@ -3,6 +3,7 @@ package dscrypto
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,9 @@ func TestKeyFileGeneratedAndReused(t *testing.T) {
 		t.Fatalf("key file not created: %v", err)
 	}
 	info, _ := os.Stat(keyPath)
-	if info.Mode().Perm() != 0600 {
+	// Windows has no POSIX mode bits; secureKeyFile sets an owner-only DACL
+	// instead (os.Chmod would only toggle the read-only attribute).
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Errorf("key file mode = %o, want 0600", info.Mode().Perm())
 	}
 

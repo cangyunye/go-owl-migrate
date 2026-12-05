@@ -116,6 +116,11 @@ func loadKey(keysDir string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else {
+		// Best effort: tighten keys created before the platform-specific
+		// permission step existed. A failure must not make the key
+		// unreadable and strand existing data sources.
+		_ = secureKeyFile(path)
 	}
 	if len(key) != 32 {
 		return nil, fmt.Errorf("dscrypto: key file %q must be 32 bytes, got %d", path, len(key))
@@ -132,6 +137,11 @@ func generateKeyFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if err := os.WriteFile(path, key, 0600); err != nil {
+		return nil, err
+	}
+	// 0600 is a no-op on Windows; secureKeyFile sets an owner-only ACL there.
+	if err := secureKeyFile(path); err != nil {
+		_ = os.Remove(path)
 		return nil, err
 	}
 	return key, nil
