@@ -808,8 +808,12 @@ func (e *Exporter) legacyQuery(selectList, from string, colNames, quotedPKs, pkC
 }
 
 func isBinaryType(typeName string) bool {
+	// go-ora reports Oracle BLOB columns as "LongRaw"; without it the
+	// exporter wrote raw bytes into CSV/SQL (and the importer then dropped
+	// the row on the invalid hex). Keep this list aligned with what drivers
+	// actually return, not just the catalog type names.
 	switch strings.ToUpper(strings.TrimSpace(typeName)) {
-	case "BLOB", "BYTEA", "RAW", "BINARY", "VARBINARY":
+	case "BLOB", "OCIBLOBLOCATOR", "BYTEA", "RAW", "LONGRAW", "LONG RAW", "BINARY", "VARBINARY", "LONGVARBINARY":
 		return true
 	default:
 		return false

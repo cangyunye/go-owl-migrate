@@ -373,11 +373,16 @@ func getMappedString(row map[string]any, mapping map[string]profile.FieldMap, fi
 			found = true
 		}
 	}
+	// A configured default is the final value, not transform input: a
+	// transform such as non_empty_yes would otherwise turn the default
+	// "NO" into "YES" whenever the column is absent or NULL. This is how
+	// PostgreSQL identity columns ended up all being reported as YES.
 	if !found || val == "" {
 		if fm.Default != "" {
-			val = fm.Default
-		} else if !found {
-			val = fallbackDefault
+			return fm.Default
+		}
+		if !found {
+			return fallbackDefault
 		}
 	}
 	return applyTransform(val, fm.Transform)
