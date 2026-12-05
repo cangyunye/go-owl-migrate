@@ -241,11 +241,12 @@ func BuildCreateTableViaDialect(tbl *md.TableDef, cfg *config.Config) (string, e
 	converted := tbl
 	if srcName := ResolveSourceDialect(cfg); srcName != "" {
 		srcNorm := registry.Normalize(strings.ToLower(srcName))
-		if srcNorm != targetName {
-			// 源/目标方言不同即走 IR 转换——即使同属一个 type family：
-			// openGauss(A 模式)与 oracle 同族，但 og 抽出的类型是 PG 风格
-			// （numeric/timestamp without time zone），oracle mapper 不认识，
-			// 直通会兜底成 CLOB；必须经 og mapper → LogicalType → oracle mapper。
+		// Same type family (oceanbase-mysql -> mysql, openGauss -> postgres,
+		// …) keeps source types and DEFAULTs verbatim; the LogicalType IR
+		// drops defaults and widens types, so only genuinely different
+		// families take that path. This mirrors ConvertSchemaModelForDDL.
+		cross := srcNorm != targetName && TargetTypeFamily(srcNorm) != TargetTypeFamily(targetName)
+		if cross {
 			if src, serr := registry.Get(srcNorm); serr == nil {
 				converted = ConvertTableTypes(tbl, src, target, opts)
 			} else {
