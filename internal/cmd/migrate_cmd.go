@@ -314,11 +314,14 @@ Use --tables to restrict the migration to specific tables.`,
 			defer cancel()
 		}
 
-		// Only export tables that haven't been exported yet
+		// Only export tables without a complete CSV yet: never exported, or
+		// exported with an error last time (a failed table leaves no file
+		// behind, so there is nothing to import from — it has to be retried,
+		// not skipped as "already exported").
 		var tablesToExport []*md.TableDef
 		for _, tbl := range tablesToProcess {
 			key := tableKey(tbl)
-			if st, ok := ms.Tables[key]; ok && st.Exported {
+			if st, ok := ms.Tables[key]; ok && previouslyExported(st) {
 				fmt.Printf("  Skip export %s (already exported)\n", key)
 				continue
 			}
@@ -345,7 +348,7 @@ Use --tables to restrict the migration to specific tables.`,
 		for _, tbl := range tablesToProcess {
 			key := tableKey(tbl)
 			st := ms.Tables[key]
-			if st.Exported {
+			if previouslyExported(st) {
 				allExportResults = append(allExportResults, tableExportResult{
 					Schema: tbl.TableSchema,
 					Table:  tbl.TableName,
@@ -445,9 +448,19 @@ Use --tables to restrict the migration to specific tables.`,
 			var tablesToImport []*md.TableDef
 			for _, tbl := range tablesToProcess {
 				key := tableKey(tbl)
-				if st, ok := ms.Tables[key]; ok && st.Status == "SUCCESS" {
-					fmt.Printf("  Skip import %s (already imported)\n", key)
-					continue
+				if st, ok := ms.Tables[key]; ok {
+					if st.Status == "SUCCESS" {
+						fmt.Printf("  Skip import %s (already imported)\n", key)
+						continue
+					}
+					// Its export failed, so its CSV is incomplete or gone;
+					// importing it would load part of the table (or fail on
+					// the missing file) and report numbers that mean nothing.
+					if exportFailed(st) {
+						fmt.Printf("  Skip import %s (export failed)\n", key)
+						report.AddTable(tbl.TableSchema, tbl.TableName, 0, 0, 0, 0, "export failed: "+st.Error)
+						continue
+					}
 				}
 				tablesToImport = append(tablesToImport, tbl)
 			}
@@ -690,6 +703,20 @@ func (ms *migrateState) markExported(key string, rows int64, err error) {
 		st.Status = ""
 	}
 	ms.Tables[key] = st
+}
+
+// exportFailed reports a table whose last export ended in an error and that
+// was not imported afterwards: its CSV is incomplete. It is exported again
+// on --resume, and never imported from until that succeeds.
+func exportFailed(st tableCheckpoint) bool {
+	return st.Exported && !st.Imported && st.Status == "FAIL"
+}
+
+// previouslyExported reports a table whose CSV from an earlier run is
+// complete and can be reused as-is: exported before, and either never failed
+// or failed only after the export (the import). A failed export is redone.
+func previouslyExported(st tableCheckpoint) bool {
+	return st.Exported && !exportFailed(st)
 }
 
 func (ms *migrateState) markImported(key string, rows int64, err error) {

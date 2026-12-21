@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
@@ -239,10 +240,29 @@ Run 'owl-migrate init --scenario export' to generate a proper config.`)
 		}
 		printExportResults(results)
 		reportExportToStore(pw, results)
-		return nil
+		// Last, so the summary and the job store are written first: the
+		// exit status still has to carry the failure for scripts and CI.
+		return exportFailure(results)
 	}
 
 	return cmd
+}
+
+// exportFailure reports the tables whose export failed, or nil when every
+// table succeeded. The command used to exit 0 whatever the per-table
+// results were, so a script that only checks the status went on to
+// consume an incomplete export.
+func exportFailure(results []exporter.TableResult) error {
+	var failed []string
+	for _, r := range results {
+		if r.Error != nil {
+			failed = append(failed, fmt.Sprintf("%s.%s", r.Schema, r.Table))
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %d table(s) failed to export: %s", len(failed), len(results), strings.Join(failed, ", "))
 }
 
 func printExportResults(results []exporter.TableResult) {

@@ -209,10 +209,19 @@ func (e *Exporter) exportOneTable(ctx context.Context, tbl *md.TableDef, primary
 		result.Error = fmt.Errorf("create writer: %w", err)
 		return result
 	}
-	// The writer owns the output file; make sure error exits don't leak it.
+	// The writer owns the output file; make sure error exits don't leak it —
+	// nor leave it behind. A file cut short at a failed batch is
+	// indistinguishable from a complete one to whatever consumes the
+	// directory next (import, the artifact archive, a downstream job), so a
+	// failed table leaves no output at all.
 	defer func() {
 		if result.Error != nil {
 			_ = writer.Close()
+			if p := writer.OutputFile(); p != "" {
+				if rerr := os.Remove(p); rerr != nil && !os.IsNotExist(rerr) {
+					e.logger.Warn("cannot remove the partial export", zap.String("file", p), zap.Error(rerr))
+				}
+			}
 		}
 	}()
 
