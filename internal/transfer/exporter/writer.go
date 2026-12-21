@@ -92,7 +92,7 @@ func (w *csvWriter) formatValue(v any, col ColumnInfo) string {
 			s = string(t)
 		}
 	case time.Time:
-		s = t.Format("20060102150405")
+		s = formatTimeValue(t, col, true)
 	case string:
 		s = t
 	default:
@@ -123,6 +123,45 @@ func (w *csvWriter) nullMarkerFor(colName string) string {
 		return m
 	}
 	return w.nullRep
+}
+
+// formatTimeValue renders a time.Time for one exported column: the compact
+// CSV form (yyyyMMddHHmmss) or the SQL text form (yyyy-MM-dd HH:mm:ss).
+//
+// Sub-second digits are kept, trailing zeros trimmed the way databases print
+// them (.123456, .5). Cut to seconds, a table keyed by a TIMESTAMP lost all
+// but one key value — 257 distinct keys became 20240615083000 — and the
+// migration reported a clean success. Whole seconds keep the historical
+// form unchanged.
+//
+// A column that stores a zone (TIMESTAMP WITH TIME ZONE, timestamptz, …)
+// keeps the value's offset, so it reads back as the same instant and the
+// same wall clock. A zone-less column drops whatever location the driver
+// happened to attach — go-ora reports in UTC, the agent sidecar in the JVM
+// zone — and keeps only its wall clock.
+func formatTimeValue(t time.Time, col ColumnInfo, compact bool) string {
+	layout := "2006-01-02 15:04:05"
+	if compact {
+		layout = "20060102150405"
+	}
+	if t.Nanosecond() != 0 {
+		layout += ".999999999"
+	}
+	if isZonedTimestamp(col.TypeName) {
+		layout += "-07:00"
+	}
+	return t.Format(layout)
+}
+
+// isZonedTimestamp reports whether a column type stores a time zone: the
+// catalog spellings (… WITH TIME ZONE / … WITH LOCAL TIME ZONE), go-ora's
+// runtime names (TimeStampTZ_DTY, TimeStampLTZ_DTY) and PostgreSQL's
+// timestamptz.
+func isZonedTimestamp(typeName string) bool {
+	up := strings.ToUpper(strings.TrimSpace(typeName))
+	return strings.Contains(up, "TIME ZONE") ||
+		strings.HasPrefix(up, "TIMESTAMPTZ") ||
+		up == "TIMESTAMPLTZ_DTY"
 }
 
 func (w *csvWriter) writeLine(line string) error {
@@ -205,7 +244,11 @@ func (w *sqlWriter) WriteRow(row []any, columns []ColumnInfo) error {
 				s = string(t)
 			}
 		case time.Time:
-			s = t.Format("2006-01-02 15:04:05")
+			col := ColumnInfo{}
+			if i < len(columns) {
+				col = columns[i]
+			}
+			s = formatTimeValue(t, col, false)
 		default:
 			s = fmt.Sprintf("%v", v)
 		}

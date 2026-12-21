@@ -368,15 +368,21 @@ func isDatetimeBindType(dataType string) bool {
 }
 
 // parseDatetimeBind parses the datetime string forms produced by the export
-// pipeline (compact yyyyMMddHHmmss and ISO-like) into time.Time.
+// pipeline into time.Time: the compact yyyyMMddHHmmss and the ISO-like
+// spelling, each with optional sub-second digits and — for a column that
+// stores a zone — a trailing offset the value keeps.
 func parseDatetimeBind(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	layouts := []string{
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02T15:04:05.999999999Z07:00",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02 15:04:05",
 		"2006-01-02T15:04:05",
 		"2006-01-02",
+		"20060102150405.999999999Z07:00",
+		"20060102150405.999999999",
 		"20060102150405",
 		"20060102",
 	}
@@ -1258,8 +1264,12 @@ func truncateDatetimeToTarget(v string, col *md.ColumnDef) string {
 	if dt == "DATE" && len(v) >= 19 && v[10] == ' ' {
 		return v[:10]
 	}
-	if strings.HasPrefix(dt, "TIMESTAMP") && col.DataScale == 0 && len(v) >= 19 {
-		if dot := strings.IndexByte(v, '.'); dot >= 19 {
+	if strings.HasPrefix(dt, "TIMESTAMP") && col.DataScale == 0 && !strings.Contains(dt, "TIME ZONE") {
+		// Both spellings the pipeline writes: yyyy-MM-dd HH:mm:ss (the
+		// fraction starts at 19) and the compact yyyyMMddHHmmss (at 14). A
+		// zoned column is left alone: dropping the offset would move the
+		// instant.
+		if dot := strings.IndexByte(v, '.'); dot == 19 || dot == 14 {
 			return v[:dot]
 		}
 	}
@@ -1321,11 +1331,16 @@ func (imp *Importer) transformValueWithFormat(v, datetimeFormat string) any {
 	return s
 }
 
+// compactDatetimeTail is what may follow a compact yyyyMMddHHmmss timestamp:
+// sub-second digits and a zone offset, as the exporter writes them for a
+// TIMESTAMP that keeps its fraction or its zone.
+var compactDatetimeTail = regexp.MustCompile(`^(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$`)
+
 func convertCompactDatetime(format, s string) (string, bool) {
 	switch format {
 	case "yyyyMMddHHmmss":
-		if len(s) == 14 && isAllDigits(s) {
-			return fmt.Sprintf("%s-%s-%s %s:%s:%s", s[0:4], s[4:6], s[6:8], s[8:10], s[10:12], s[12:14]), true
+		if len(s) >= 14 && isAllDigits(s[:14]) && compactDatetimeTail.MatchString(s[14:]) {
+			return fmt.Sprintf("%s-%s-%s %s:%s:%s%s", s[0:4], s[4:6], s[6:8], s[8:10], s[10:12], s[12:14], s[14:]), true
 		}
 	case "yyyyMMdd":
 		if len(s) == 8 && isAllDigits(s) {

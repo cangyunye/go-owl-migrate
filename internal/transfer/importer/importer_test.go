@@ -101,6 +101,13 @@ func TestUnit_ConvertCompactDatetime(t *testing.T) {
 		{"yyyyMMdd", "19801217000000", "", false},
 		{"yyyyMMddHHmmss", "1980121700000X", "", false},
 		{"unknownFormat", "19801217000000", "", false},
+		// The exporter's compact form may carry sub-second digits and a zone.
+		{"yyyyMMddHHmmss", "19801217000000.123456", "1980-12-17 00:00:00.123456", true},
+		{"yyyyMMddHHmmss", "19801217000000.5+08:00", "1980-12-17 00:00:00.5+08:00", true},
+		{"yyyyMMddHHmmss", "19801217000000Z", "1980-12-17 00:00:00Z", true},
+		{"yyyyMMddHHmmss", "19801217000000.", "", false},
+		{"yyyyMMddHHmmss", "19801217000000+8:00", "", false},
+		{"yyyyMMddHHmmss", "19801217000000.5+08:00 ", "", false},
 	}
 	for _, tt := range tests {
 		got, ok := convertCompactDatetime(tt.format, tt.in)
@@ -386,6 +393,7 @@ func TestUnit_IsZeroNumeric(t *testing.T) {
 func TestUnit_TruncateDatetimeToTarget(t *testing.T) {
 	dateCol := &md.ColumnDef{ColumnName: "D", DataType: "DATE"}
 	tsCol := &md.ColumnDef{ColumnName: "T", DataType: "TIMESTAMP"}
+	tzCol := &md.ColumnDef{ColumnName: "Z", DataType: "TIMESTAMP WITH TIME ZONE"}
 	tests := []struct {
 		name string
 		v    string
@@ -395,6 +403,9 @@ func TestUnit_TruncateDatetimeToTarget(t *testing.T) {
 		{"date truncates time", "1980-12-17 00:00:00", dateCol, "1980-12-17"},
 		{"timestamp unchanged", "1980-12-17 00:00:00", tsCol, "1980-12-17 00:00:00"},
 		{"timestamp0 truncates fractional", "1980-12-17 00:00:00.123", tsCol, "1980-12-17 00:00:00"},
+		{"timestamp0 truncates fractional in the compact form", "19801217000000.123", tsCol, "19801217000000"},
+		{"timestamp0 keeps the zone when there is no fraction", "1980-12-17 00:00:00+08:00", tsCol, "1980-12-17 00:00:00+08:00"},
+		{"zoned column is left alone", "1980-12-17 00:00:00.123+08:00", tzCol, "1980-12-17 00:00:00.123+08:00"},
 		{"short value unchanged", "1980-12-17", dateCol, "1980-12-17"},
 		{"nil col unchanged", "1980-12-17 00:00:00", nil, "1980-12-17 00:00:00"},
 	}
