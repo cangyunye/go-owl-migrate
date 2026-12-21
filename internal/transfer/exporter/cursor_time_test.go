@@ -1,6 +1,8 @@
 package exporter
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,9 +48,15 @@ func TestCursorBind_OracleTemporalCursor(t *testing.T) {
 	}
 
 	// The statement compares against the conversion, in both Oracle paginations.
+	// Oracle has no row-value comparison against binds, so the composite cursor
+	// takes the expanded form and the key is bound once per occurrence — every
+	// occurrence behind its own conversion.
 	vals, toks = e.cursorBind(id, tbl, []string{"T", "N"}, []any{day, int64(7)})
 	quoted, cols := []string{`"T"`, `"N"`}, []string{`"T"`, `"N"`}
-	want := `("T", "N") > (` + conv + `, :2)`
+	convAt := func(n int) string {
+		return fmt.Sprintf("TO_TIMESTAMP(:%d, 'YYYY-MM-DD HH24:MI:SS.FF6')", n)
+	}
+	want := fmt.Sprintf(`("T" >= %s AND (("T" > %s) OR ("T" = %s AND "N" > :4)))`, convAt(1), convAt(2), convAt(3))
 	if got := e.batchQuery(tbl, cols, quoted, []string{"T", "N"}, toks, true, 0, ""); !strings.Contains(got, want) {
 		t.Errorf("modern query lacks %s:\n%s", want, got)
 	}
@@ -69,4 +77,69 @@ func TestCursorBind_OracleTemporalCursor(t *testing.T) {
 	if len(vals) != 1 || vals[0] != day || toks[0] != "?" {
 		t.Errorf("mysql cursor = %#v %v", vals, toks)
 	}
+}
+
+// Oracle and dameng reject a row-value comparison against binds — ("A","B") >
+// (:1,:2) is ORA-01796 on Oracle, a syntax error on dameng — so from the
+// second page on, every table with a composite key failed to export.
+func TestKeysetPredicate_Composite(t *testing.T) {
+	quoted := []string{`"A"`, `"B"`, `"C"`}
+	conv := func(n int) string { return fmt.Sprintf("TO_TIMESTAMP_TZ(:%d, 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM')", n) }
+
+	t.Run("oracle expands three keys in bind order", func(t *testing.T) {
+		e := newTestExporter("oracle")
+		toks := []string{":1", conv(2), ":3"}
+		pred, bindToks, keyOf := e.keysetPredicate(quoted, toks, true)
+		want := `("A" >= :1 AND (("A" > :2) OR ("A" = :3 AND "B" > ` + conv(4) + `) OR ("A" = :5 AND "B" = ` + conv(6) + ` AND "C" > :7)))`
+		if pred != want {
+			t.Errorf("predicate\n got: %s\nwant: %s", pred, want)
+		}
+		wantToks := []string{":1", ":2", ":3", conv(4), ":5", conv(6), ":7"}
+		if !reflect.DeepEqual(bindToks, wantToks) || !reflect.DeepEqual(keyOf, []int{0, 0, 0, 1, 0, 1, 2}) {
+			t.Errorf("binds = %v keys = %v", bindToks, keyOf)
+		}
+	})
+
+	t.Run("single key stays a plain comparison", func(t *testing.T) {
+		e := newTestExporter("oracle")
+		pred, bindToks, keyOf := e.keysetPredicate([]string{`"A"`}, []string{":1"}, true)
+		if pred != `"A" > :1` || !reflect.DeepEqual(bindToks, []string{":1"}) || !reflect.DeepEqual(keyOf, []int{0}) {
+			t.Errorf("single key = %q %v %v", pred, bindToks, keyOf)
+		}
+	})
+
+	t.Run("first page has no predicate and no binds", func(t *testing.T) {
+		e := newTestExporter("oracle")
+		pred, bindToks, keyOf := e.keysetPredicate(quoted, []string{":1", ":2", ":3"}, false)
+		if pred != "" || bindToks != nil || keyOf != nil {
+			t.Errorf("first page = %q %v %v", pred, bindToks, keyOf)
+		}
+	})
+
+	t.Run("question marks are left in place", func(t *testing.T) {
+		// OceanBase Oracle tenants over the MySQL wire.
+		e := newTestExporter("oracle")
+		e.cfg.PlaceholderFamily = "qmark"
+		toks := []string{"?", "TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF6')"}
+		pred, bindToks, keyOf := e.keysetPredicate([]string{`"A"`, `"B"`}, toks, true)
+		want := `("A" >= ? AND (("A" > ?) OR ("A" = ? AND "B" > TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF6'))))`
+		if pred != want || len(bindToks) != 4 || !reflect.DeepEqual(keyOf, []int{0, 0, 0, 1}) {
+			t.Errorf("qmark predicate = %q %v %v", pred, bindToks, keyOf)
+		}
+	})
+
+	t.Run("other families keep the row-value comparison", func(t *testing.T) {
+		for _, dbType := range []string{"postgres", "mysql", "sqlite3"} {
+			e := newTestExporter(dbType)
+			ph := "$1"
+			if dbType != "postgres" {
+				ph = "?"
+			}
+			pred, bindToks, keyOf := e.keysetPredicate([]string{`"A"`, `"B"`}, []string{ph, ph}, true)
+			want := fmt.Sprintf(`("A", "B") > (%s, %s)`, ph, ph)
+			if pred != want || len(bindToks) != 2 || !reflect.DeepEqual(keyOf, []int{0, 1}) {
+				t.Errorf("%s: %q %v %v", dbType, pred, bindToks, keyOf)
+			}
+		}
+	})
 }

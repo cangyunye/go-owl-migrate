@@ -598,17 +598,26 @@ func (e *Exporter) fetchBatch(ctx context.Context, tbl *md.TableDef, columns []C
 		return nil, nil, err
 	}
 	cursorVals, cursorToks := e.cursorBind(resolvePK, tbl, pkCols, lastVals)
-	query := e.batchQuery(tbl, colNames, quotedPKs, pkCols, cursorToks, len(lastVals) > 0, offset, where)
+	pred, bindToks, keyOf := e.keysetPredicate(quotedPKs, cursorToks, len(lastVals) > 0)
+	query := e.pageQuery(tbl, colNames, quotedPKs, pkCols, pred, offset, where)
 	if e.logger != nil {
 		e.logger.Debug("exporter.fetch_batch",
 			zap.String("table", tbl.TableSchema+"."+tbl.TableName),
 			zap.Int("offset", offset),
-			zap.Int("cursor_args", len(lastVals)),
+			zap.Int("cursor_args", len(bindToks)),
 			zap.String("sql", query),
 		)
 	}
 
-	rows, err := e.db.QueryContext(ctx, query, cursorVals...)
+	// The bind order follows the SQL text: a composite key on Oracle is bound
+	// once per occurrence (see keysetPredicate).
+	args := make([]any, len(bindToks))
+	for k, key := range keyOf {
+		if key < len(cursorVals) {
+			args[k] = cursorVals[key]
+		}
+	}
+	rows, err := e.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		hint := ""
 		if len(pkCols) > 1 && len(lastVals) > 0 {
@@ -719,12 +728,82 @@ func (e *Exporter) buildBatchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols
 // batchQuery is buildBatchQuery with the comparison of each cursor value
 // given explicitly (see cursorBind).
 func (e *Exporter) batchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols, cursorToks []string, useCursor bool, offset int, where string) string {
+	pred, _, _ := e.keysetPredicate(quotedPKs, cursorToks, useCursor)
+	return e.pageQuery(tbl, colNames, quotedPKs, pkCols, pred, offset, where)
+}
+
+// keysetPredicate renders the cursor predicate of one page from the per-key
+// comparisons of cursorBind, and returns it with the bind tokens in SQL order
+// and, for each token, the key it compares. The predicate is "" on the first
+// page. A composite key is compared as a row value everywhere but Oracle:
+// there ("A","B") > (:1,:2) is ORA-01796 "this operator cannot be used with
+// lists", dameng rejects the syntax outright, and the second page of every
+// composite-keyed table failed — so the tuple comparison is expanded into the
+// equivalent lexicographic form (the shape diff uses):
+//
+//	(a, b, c) > (v1, v2, v3)  <=>  a >= v1 AND (a > v1
+//	                                       OR (a = v1 AND b > v2)
+//	                                       OR (a = v1 AND b = v2 AND c > v3))
+//
+// The leading column keeps a plain range predicate so the key index is still
+// used, and each key is bound once per occurrence.
+func (e *Exporter) keysetPredicate(quotedPKs, cursorToks []string, useCursor bool) (string, []string, []int) {
+	if !useCursor || len(quotedPKs) == 0 {
+		return "", nil, nil
+	}
+	if len(quotedPKs) == 1 {
+		pred := fmt.Sprintf("%s > %s", quotedPKs[0], cursorToks[0])
+		return pred, cursorToks[:1], []int{0}
+	}
+	tuple := fmt.Sprintf("(%s) > (%s)", strings.Join(quotedPKs, ", "), strings.Join(cursorToks, ", "))
+	if !e.isOracle() {
+		keyOf := make([]int, len(quotedPKs))
+		for i := range keyOf {
+			keyOf[i] = i
+		}
+		return tuple, cursorToks, keyOf
+	}
+	var (
+		toks  []string
+		keyOf []int
+		// bind renders the comparison of key at the next bind index.
+		bind = func(key int) string {
+			tok := e.retok(cursorToks[key], key, len(toks))
+			toks = append(toks, tok)
+			keyOf = append(keyOf, key)
+			return tok
+		}
+	)
+	outer := bind(0)
+	ors := make([]string, 0, len(quotedPKs))
+	for i := range quotedPKs {
+		terms := make([]string, 0, i+1)
+		for j := 0; j < i; j++ {
+			terms = append(terms, fmt.Sprintf("%s = %s", quotedPKs[j], bind(j)))
+		}
+		terms = append(terms, fmt.Sprintf("%s > %s", quotedPKs[i], bind(i)))
+		ors = append(ors, "("+strings.Join(terms, " AND ")+")")
+	}
+	return fmt.Sprintf("(%s >= %s AND (%s))", quotedPKs[0], outer, strings.Join(ors, " OR ")), toks, keyOf
+}
+
+// retok re-numbers one key's comparison for another bind index. cursorBind
+// rendered the token around the key's own placeholder ("TO_TIMESTAMP(:1, …)"
+// on a temporal key, ":1" otherwise); the expanded predicate binds the same
+// key more than once.
+func (e *Exporter) retok(tok string, from, to int) string {
+	return strings.Replace(tok, e.placeholder(from), e.placeholder(to), 1)
+}
+
+// pageQuery renders one page of a table: the user filter folded with the
+// cursor predicate ("" on the first page).
+func (e *Exporter) pageQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols []string, pred string, offset int, where string) string {
 	selectList := strings.Join(colNames, ", ")
 	from := fmt.Sprintf("%s.%s", e.schemaIdent(tbl.TableSchema), e.quoteIdent(tbl.TableName))
 	limit := e.limitClause()
 
 	if e.isOracle() && e.oracleLegacy {
-		return e.legacyQuery(selectList, from, colNames, quotedPKs, pkCols, cursorToks, useCursor, offset, where)
+		return e.legacyPageQuery(selectList, from, quotedPKs, pkCols, pred, offset, where)
 	}
 
 	// whereClause folds the user filter with the pagination predicate; the
@@ -747,17 +826,7 @@ func (e *Exporter) batchQuery(tbl *md.TableDef, colNames, quotedPKs, pkCols, cur
 	}
 
 	orderBy := strings.Join(quotedPKs, ", ")
-	if !useCursor {
-		return fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s %s", selectList, from, whereClause(""), orderBy, limit)
-	}
-
-	var cursor string
-	if len(pkCols) == 1 {
-		cursor = fmt.Sprintf("%s > %s", quotedPKs[0], cursorToks[0])
-	} else {
-		cursor = fmt.Sprintf("(%s) > (%s)", orderBy, strings.Join(cursorToks, ", "))
-	}
-	return fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s %s", selectList, from, whereClause(cursor), orderBy, limit)
+	return fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s %s", selectList, from, whereClause(pred), orderBy, limit)
 }
 
 // buildOracleLegacyQuery renders Oracle 11g-compatible pagination using ROWNUM
@@ -773,6 +842,13 @@ func (e *Exporter) buildOracleLegacyQuery(selectList, from string, colNames, quo
 // legacyQuery is buildOracleLegacyQuery with the comparison of each cursor
 // value given explicitly (see cursorBind).
 func (e *Exporter) legacyQuery(selectList, from string, colNames, quotedPKs, pkCols, cursorToks []string, useCursor bool, offset int, where string) string {
+	pred, _, _ := e.keysetPredicate(quotedPKs, cursorToks, useCursor)
+	return e.legacyPageQuery(selectList, from, quotedPKs, pkCols, pred, offset, where)
+}
+
+// legacyPageQuery is pageQuery for Oracle releases without OFFSET/FETCH: the
+// ordered read goes into a ROWNUM-limited wrapper instead.
+func (e *Exporter) legacyPageQuery(selectList, from string, quotedPKs, pkCols []string, pred string, offset int, where string) string {
 	n := e.cfg.PageSize
 	wherePart := ""
 	if where != "" {
@@ -791,16 +867,10 @@ func (e *Exporter) legacyQuery(selectList, from string, colNames, quotedPKs, pkC
 
 	orderBy := strings.Join(quotedPKs, ", ")
 	inner := fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s", selectList, from, wherePart, orderBy)
-	if useCursor {
-		var cursor string
-		if len(pkCols) == 1 {
-			cursor = fmt.Sprintf("%s > %s", quotedPKs[0], cursorToks[0])
-		} else {
-			cursor = fmt.Sprintf("(%s) > (%s)", orderBy, strings.Join(cursorToks, ", "))
-		}
-		cursorPart := cursor
+	if pred != "" {
+		cursorPart := pred
 		if where != "" {
-			cursorPart = where + " AND " + cursor
+			cursorPart = where + " AND " + pred
 		}
 		inner = fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s", selectList, from, cursorPart, orderBy)
 	}

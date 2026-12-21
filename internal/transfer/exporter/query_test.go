@@ -66,13 +66,24 @@ func TestBuildBatchQuery(t *testing.T) {
 			want:      "SELECT `EMPNO`, `DEPTNO` FROM `SCOTT`.`EMP` WHERE (`EMPNO`, `DEPTNO`) > (?, ?) ORDER BY `EMPNO`, `DEPTNO` LIMIT 100",
 		},
 		{
-			name:      "oracle composite pk cursor uses named placeholders and fetch next",
+			// Oracle has no row-value comparison against binds (ORA-01796):
+			// the tuple comparison is expanded, each key bound per occurrence.
+			name:      "oracle composite pk cursor expands the tuple comparison",
 			dbType:    "oracle",
 			colNames:  []string{`"EMPNO"`, `"DEPTNO"`},
 			quotedPKs: []string{`"EMPNO"`, `"DEPTNO"`},
 			pkCols:    []string{"EMPNO", "DEPTNO"},
 			useCursor: true,
-			want:      `SELECT "EMPNO", "DEPTNO" FROM "SCOTT"."EMP" WHERE ("EMPNO", "DEPTNO") > (:1, :2) ORDER BY "EMPNO", "DEPTNO" FETCH NEXT 100 ROWS ONLY`,
+			want:      `SELECT "EMPNO", "DEPTNO" FROM "SCOTT"."EMP" WHERE ("EMPNO" >= :1 AND (("EMPNO" > :2) OR ("EMPNO" = :3 AND "DEPTNO" > :4))) ORDER BY "EMPNO", "DEPTNO" FETCH NEXT 100 ROWS ONLY`,
+		},
+		{
+			name:      "dameng composite pk cursor is expanded too",
+			dbType:    "dm",
+			colNames:  []string{`"EMPNO"`, `"DEPTNO"`},
+			quotedPKs: []string{`"EMPNO"`, `"DEPTNO"`},
+			pkCols:    []string{"EMPNO", "DEPTNO"},
+			useCursor: true,
+			want:      `SELECT "EMPNO", "DEPTNO" FROM "SCOTT"."EMP" WHERE ("EMPNO" >= :1 AND (("EMPNO" > :2) OR ("EMPNO" = :3 AND "DEPTNO" > :4))) ORDER BY "EMPNO", "DEPTNO" FETCH NEXT 100 ROWS ONLY`,
 		},
 	}
 
@@ -158,7 +169,7 @@ func TestBuildBatchQuery_OracleLegacyPagination(t *testing.T) {
 			[]string{`"EMPNO"`, `"DEPTNO"`},
 			[]string{"EMPNO", "DEPTNO"},
 			true, 0, "")
-		want := `SELECT "EMPNO", "DEPTNO" FROM (SELECT "EMPNO", "DEPTNO" FROM "SCOTT"."EMP" WHERE ("EMPNO", "DEPTNO") > (:1, :2) ORDER BY "EMPNO", "DEPTNO") WHERE ROWNUM <= 100`
+		want := `SELECT "EMPNO", "DEPTNO" FROM (SELECT "EMPNO", "DEPTNO" FROM "SCOTT"."EMP" WHERE ("EMPNO" >= :1 AND (("EMPNO" > :2) OR ("EMPNO" = :3 AND "DEPTNO" > :4))) ORDER BY "EMPNO", "DEPTNO") WHERE ROWNUM <= 100`
 		if got != want {
 			t.Errorf("cursor legacy mismatch\n got: %s\nwant: %s", got, want)
 		}
