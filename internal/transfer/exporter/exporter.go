@@ -491,9 +491,9 @@ func (e *Exporter) alignColumnsToDef(tbl *md.TableDef, dbCols []ColumnInfo) ([]C
 		if !ok {
 			// 改名后的输出名：经 rename 反查源列名再试一次
 			if src, isRenamed := outToSource[strings.ToLower(dc.ColumnName)]; isRenamed {
-				if dbc2, ok2 := byLower[strings.ToLower(src)]; ok2 {
-					out = append(out, ColumnInfo{Name: dc.ColumnName, TypeName: dbc2.TypeName, Nullable: dbc2.Nullable})
-					sqlNames = append(sqlNames, dbc2.Name)
+				if dbc, ok := byLower[strings.ToLower(src)]; ok {
+					out = append(out, ColumnInfo{Name: dc.ColumnName, TypeName: columnTypeName(dbc.TypeName, dc.DataType), Nullable: dbc.Nullable})
+					sqlNames = append(sqlNames, dbc.Name)
 					continue
 				}
 			}
@@ -504,10 +504,23 @@ func (e *Exporter) alignColumnsToDef(tbl *md.TableDef, dbCols []ColumnInfo) ([]C
 			return nil, nil, fmt.Errorf("table %s.%s: metadata column %q not found in the live source (available: %s)",
 				tbl.TableSchema, tbl.TableName, dc.ColumnName, strings.Join(avail, ", "))
 		}
-		out = append(out, ColumnInfo{Name: dc.ColumnName, TypeName: dbc.TypeName, Nullable: dbc.Nullable})
+		out = append(out, ColumnInfo{Name: dc.ColumnName, TypeName: columnTypeName(dbc.TypeName, dc.DataType), Nullable: dbc.Nullable})
 		sqlNames = append(sqlNames, dbc.Name)
 	}
 	return out, sqlNames, nil
+}
+
+// columnTypeName is the type a writer sees for one exported column: the live
+// driver's report, or the catalog type of the table definition when the driver
+// names none. The owljdbc agent driver reports no column types
+// (RowsColumnTypeDatabaseTypeName is not implemented), so every agent-channel
+// export used to see "" — binary columns were written as raw bytes instead of
+// hex, and a zoned timestamp could not be told from a plain one.
+func columnTypeName(reported, catalog string) string {
+	if strings.TrimSpace(reported) != "" {
+		return reported
+	}
+	return catalog
 }
 
 func (e *Exporter) isMySQL() bool {
@@ -891,7 +904,15 @@ func isBinaryType(typeName string) bool {
 	// exporter wrote raw bytes into CSV/SQL (and the importer then dropped
 	// the row on the invalid hex). Keep this list aligned with what drivers
 	// actually return, not just the catalog type names.
-	switch strings.ToUpper(strings.TrimSpace(typeName)) {
+	//
+	// A length suffix is ignored ("RAW(16)", "VARBINARY(32)"): the catalog
+	// type stands in for a driver that names none (see columnTypeName), and
+	// some catalogs spell the length into the type.
+	up := strings.ToUpper(strings.TrimSpace(typeName))
+	if i := strings.IndexByte(up, '('); i > 0 {
+		up = up[:i]
+	}
+	switch up {
 	case "BLOB", "OCIBLOBLOCATOR", "BYTEA", "RAW", "LONGRAW", "LONG RAW", "BINARY", "VARBINARY", "LONGVARBINARY":
 		return true
 	default:
