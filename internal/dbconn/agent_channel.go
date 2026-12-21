@@ -108,7 +108,14 @@ func buildAgentConfig(cfg config.DBConfig) (owljdbc.Config, error) {
 		Password: f.Password,
 		Database: f.Database,
 	}
-	return owljdbc.BuildConfig(agentProfileType(t), endpoint, cfg.DSN, cfg.Agent.JarsDir, cfg.Agent.AgentJar, cfg.Agent.JavaHome)
+	ac, err := owljdbc.BuildConfig(agentProfileType(t), endpoint, cfg.DSN, cfg.Agent.JarsDir, cfg.Agent.AgentJar, cfg.Agent.JavaHome)
+	if err != nil {
+		return owljdbc.Config{}, err
+	}
+	// JvmOpts goes straight into the sidecar command line (owljdbc places them
+	// before -cp); copy so later config edits cannot race a running JVM.
+	ac.JvmOpts = append([]string(nil), cfg.Agent.JvmOpts...)
+	return ac, nil
 }
 
 // ResolveChannel 是 resolveChannel 的导出入口（内部按已链接驱动判定），

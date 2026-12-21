@@ -55,6 +55,9 @@ func (s *Server) effectiveAgentConfigWith(cfgAgent, saved config.AgentConfig) co
 	if cfgAgent.JavaHome == "" {
 		cfgAgent.JavaHome = saved.JavaHome
 	}
+	if len(cfgAgent.JvmOpts) == 0 {
+		cfgAgent.JvmOpts = saved.JvmOpts
+	}
 	if cfgAgent.JarsDir == "" {
 		// If ~/.owl/migrate/jars already exists, use it automatically so uploaded
 		// JARs are found even before a user explicitly configures jars_dir.
@@ -76,6 +79,7 @@ func (s *Server) handleGetAgentSettings(w http.ResponseWriter, r *http.Request) 
 		"jars_dir":          eff.JarsDir,
 		"agent_jar":         eff.AgentJar,
 		"java_home":         eff.JavaHome,
+		"jvm_opts":          eff.JvmOpts,
 		"saved":             saved,
 		"default_jars_dir":  paths.JarsDir(),
 		"search_dirs":       dirs,
@@ -122,17 +126,24 @@ func webAgentJarOK(agentJar string) bool {
 
 func (s *Server) handlePutAgentSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		JarsDir  string `json:"jars_dir"`
-		AgentJar string `json:"agent_jar"`
-		JavaHome string `json:"java_home"`
+		JarsDir  string   `json:"jars_dir"`
+		AgentJar string   `json:"agent_jar"`
+		JavaHome string   `json:"java_home"`
+		JvmOpts  []string `json:"jvm_opts"`
 	}
 	if !decodeJSON(w, r, &req, maxBodyBytes) {
+		return
+	}
+	opts, err := config.ValidateJvmOpts(req.JvmOpts)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	next := config.AgentConfig{
 		JarsDir:  strings.TrimSpace(req.JarsDir),
 		AgentJar: strings.TrimSpace(req.AgentJar),
 		JavaHome: strings.TrimSpace(req.JavaHome),
+		JvmOpts:  opts,
 	}
 	if next.JarsDir != "" && !webJarsDirOK(next.JarsDir) {
 		writeError(w, http.StatusForbidden,

@@ -97,7 +97,7 @@ func (c *Config) MarshalYAML() (interface{}, error) {
 		v := c.OwlJDBC
 		m.OwlJDBC = &v
 	}
-	if c.Agent.JarsDir != "" || c.Agent.AgentJar != "" || c.Agent.JavaHome != "" {
+	if !c.Agent.IsZero() {
 		v := c.Agent
 		m.Agent = &v
 	}
@@ -323,6 +323,45 @@ type AgentConfig struct {
 	AgentJar string `yaml:"agent_jar,omitempty"`
 	// JavaHome selects the java executable directory; empty uses java from PATH.
 	JavaHome string `yaml:"java_home,omitempty"`
+	// JvmOpts are extra options for the sidecar JVM process (one option per
+	// entry, e.g. ["-Xmx256m"]), passed before the classpath. A memory-limited
+	// Windows host can fail to commit the default heap against its page file
+	// (os::commit_memory failed, errno=1455); capping the heap here avoids it.
+	JvmOpts []string `yaml:"jvm_opts,omitempty"`
+}
+
+// IsZero reports whether no agent setting is present. A plain == comparison
+// no longer works once the struct carries the JvmOpts slice.
+func (a AgentConfig) IsZero() bool {
+	return a.JarsDir == "" && a.AgentJar == "" && a.JavaHome == "" && len(a.JvmOpts) == 0
+}
+
+// ValidateJvmOpts trims the sidecar JVM options and rejects anything that is
+// not a single "-…" option token: each entry becomes one argv element of the
+// java command line (owljdbc inserts them before -cp), so a blank entry is
+// dropped while prose or an embedded space would split into stray arguments.
+func ValidateJvmOpts(opts []string) ([]string, error) {
+	if len(opts) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(opts))
+	for _, raw := range opts {
+		o := strings.TrimSpace(raw)
+		if o == "" {
+			continue
+		}
+		if o[0] != '-' || len(o) < 2 {
+			return nil, fmt.Errorf("agent.jvm_opts: %q is not a JVM option (each entry starts with \"-\", e.g. \"-Xmx256m\")", raw)
+		}
+		if strings.ContainsAny(o, " \t\r\n") {
+			return nil, fmt.Errorf("agent.jvm_opts: %q contains whitespace; give one option per list entry", raw)
+		}
+		out = append(out, o)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // AIConfig holds vendor-API settings for the natural-language routing layer
@@ -912,7 +951,7 @@ func (c *Config) ApplyDefaults() {
 	// Inherit persistent global agent settings (~/.owl/migrate/agent.yaml) when
 	// the current config leaves agent fields blank, then flow into per-endpoint
 	// DBConfig so dbconn.Open resolves jars/JVM consistently across configs.
-	if g := loadGlobalAgentConfig(); g != (AgentConfig{}) {
+	if g := loadGlobalAgentConfig(); !g.IsZero() {
 		if c.Agent.JarsDir == "" {
 			c.Agent.JarsDir = g.JarsDir
 		}
@@ -922,6 +961,14 @@ func (c *Config) ApplyDefaults() {
 		if c.Agent.JavaHome == "" {
 			c.Agent.JavaHome = g.JavaHome
 		}
+		if len(c.Agent.JvmOpts) == 0 {
+			c.Agent.JvmOpts = g.JvmOpts
+		}
+	}
+	// Normalize now so both Open and validate see the same options; invalid
+	// entries are left as-is for validate to report.
+	if cleaned, err := ValidateJvmOpts(c.Agent.JvmOpts); err == nil {
+		c.Agent.JvmOpts = cleaned
 	}
 	for _, db := range []*DBConfig{&c.Source, &c.Target} {
 		if db.Agent.JarsDir == "" {
@@ -932,6 +979,12 @@ func (c *Config) ApplyDefaults() {
 		}
 		if db.Agent.JavaHome == "" {
 			db.Agent.JavaHome = c.Agent.JavaHome
+		}
+		if len(db.Agent.JvmOpts) == 0 {
+			db.Agent.JvmOpts = c.Agent.JvmOpts
+		}
+		if cleaned, err := ValidateJvmOpts(db.Agent.JvmOpts); err == nil {
+			db.Agent.JvmOpts = cleaned
 		}
 	}
 	if c.Metadata.CSV.Delimiter == "" {
@@ -1060,6 +1113,11 @@ func (c *Config) applyOnlineDefaults() {
 }
 
 func (c *Config) validate() error {
+	for _, a := range []AgentConfig{c.Agent, c.Source.Agent, c.Target.Agent} {
+		if _, err := ValidateJvmOpts(a.JvmOpts); err != nil {
+			return err
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(c.Export.FiltersCheck)) {
 	case "", "count", "off":
 	default:

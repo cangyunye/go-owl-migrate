@@ -75,6 +75,9 @@ func (s *Server) handleExportMetadata(w http.ResponseWriter, r *http.Request) {
 	if src.Agent.JavaHome == "" {
 		src.Agent.JavaHome = effAgent.JavaHome
 	}
+	if len(src.Agent.JvmOpts) == 0 {
+		src.Agent.JvmOpts = effAgent.JvmOpts
+	}
 	if src.DSN == "" {
 		writeError(w, http.StatusBadRequest, "source.dsn is required for metadata export")
 		return

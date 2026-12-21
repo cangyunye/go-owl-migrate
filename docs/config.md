@@ -38,7 +38,7 @@ Override with environment variables:
 |------|------|
 | `profiles/<type>.yaml` | 全局 YAML 元数据查询方案（覆写内置 / 新增数据库，可带 `jdbc:` 段）；见 [metadata-profiles.md](metadata-profiles.md) |
 | `jars/` | 网页上传的 JDBC 驱动 jar 与 `owl-agent.jar` 的默认存放目录 |
-| `agent.yaml` | 全局 agent 通道设置：`jars_dir` / `agent_jar` / `java_home` |
+| `agent.yaml` | 全局 agent 通道设置：`jars_dir` / `agent_jar` / `java_home` / `jvm_opts` |
 | `datasources/` | Web 数据源档案（DSN 加密存储） |
 | `configs/library/` | Web 配置库 |
 
@@ -74,6 +74,8 @@ agent:                                      # 全局 agent 通道默认（source
                                             # 再回退 ~/.owl/migrate/jars（已存在时）与当前工作目录）
   agent_jar: ""                             # owl-agent.jar 显式路径（可选；缺失时首次 agent 连接自动下载）
   java_home: ""                             # JRE 路径（留空 = 用 PATH 里的 java）
+  jvm_opts: []                              # 透传给 sidecar JVM 的选项（每项一个参数，如 ["-Xmx256m"]）；
+                                            # 内存受限的 Windows 上默认堆 commit 可能超过页面文件（errno=1455），用它压低堆上限
   # jar 自动下载源可用环境变量 OWLJDBC_AGENT_JAR_URL 覆盖（内网镜像）。
 
 owljdbc:                                    # 外部 agent 通道 profile 注册(新数据库类型免改代码接入)
@@ -99,6 +101,7 @@ source:
     jars_dir: ""
     agent_jar: ""
     java_home: ""
+    jvm_opts: []
   compat_mode: ""                           # OceanBase 租户兼容模式: "mysql" | "oracle" (留空=连接后自动探测)
   connect_timeout: "30s"                    # Connection/ping timeout (e.g. 10s, 1m)
   query_timeout: ""                         # Overall operation timeout (e.g. 30m, 1h; empty = no limit)

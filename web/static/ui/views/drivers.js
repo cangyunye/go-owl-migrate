@@ -92,6 +92,7 @@ export async function render(root) {
         +       '<div class="field"><label>全局 JAR 目录 (jars_dir)</label><input type="text" id="ag-jars-dir" class="mono" placeholder="留空默认 ~/.owl/migrate/jars"></div>'
         +       '<div class="field"><label>自定义 owl-agent.jar 路径（可选）</label><input type="text" id="ag-agent-jar" class="mono" placeholder="留空自动在 jars_dir 搜索"></div>'
         +       '<div class="field"><label>JAVA_HOME（可选）</label><input type="text" id="ag-java-home" class="mono" placeholder="留空使用 PATH 中的 java"></div>'
+        +       '<div class="field"><label>JVM 选项（可选，空格分隔）</label><input type="text" id="ag-jvm-opts" class="mono" placeholder="例：-Xmx256m"></div>'
         +     '</div>'
         +     '<div class="form-actions" style="border-top:none;padding-top:4px;margin-top:0">'
         +       '<button type="button" class="btn-primary btn-sm" id="btn-save-agent">保存全局 Agent 设置</button>'
@@ -219,6 +220,8 @@ export async function render(root) {
         root.querySelector('#ag-jars-dir').value = (settings.saved && settings.saved.jars_dir) || settings.jars_dir || '';
         root.querySelector('#ag-agent-jar').value = (settings.saved && settings.saved.agent_jar) || '';
         root.querySelector('#ag-java-home').value = (settings.saved && settings.saved.java_home) || '';
+        const savedOpts = (settings.saved && (settings.saved.jvm_opts || settings.saved.JvmOpts)) || settings.jvm_opts || [];
+        root.querySelector('#ag-jvm-opts').value = savedOpts.join(' ');
 
         root.querySelector('#jar-dir-badge').textContent = jarsResp.jars_dir || '';
         const jarBody = root.querySelector('#jar-table-body');
@@ -329,6 +332,7 @@ export async function render(root) {
                 jars_dir: root.querySelector('#ag-jars-dir').value.trim(),
                 agent_jar: root.querySelector('#ag-agent-jar').value.trim(),
                 java_home: root.querySelector('#ag-java-home').value.trim(),
+                jvm_opts: root.querySelector('#ag-jvm-opts').value.trim().split(/\s+/).filter(Boolean),
             });
             invalidateCapabilities();
             msg.textContent = '✓ 已保存到 ~/.owl/migrate/agent.yaml'; msg.className = 'status-msg ok';

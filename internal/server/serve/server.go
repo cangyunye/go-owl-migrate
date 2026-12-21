@@ -569,6 +569,9 @@ func (s *Server) handleMetadataLoad(w http.ResponseWriter, r *http.Request) {
 	if req.Source.Agent.JavaHome == "" {
 		req.Source.Agent.JavaHome = effAgent.JavaHome
 	}
+	if len(req.Source.Agent.JvmOpts) == 0 {
+		req.Source.Agent.JvmOpts = effAgent.JvmOpts
+	}
 
 	cfg := &config.Config{
 		Metadata: req.Metadata,

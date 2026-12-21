@@ -287,6 +287,11 @@ func SaveAgentSettings(a config.AgentConfig) error {
 	a.JarsDir = strings.TrimSpace(a.JarsDir)
 	a.AgentJar = strings.TrimSpace(a.AgentJar)
 	a.JavaHome = strings.TrimSpace(a.JavaHome)
+	opts, err := config.ValidateJvmOpts(a.JvmOpts)
+	if err != nil {
+		return err
+	}
+	a.JvmOpts = opts
 	if a.JarsDir != "" {
 		if err := os.MkdirAll(a.JarsDir, 0755); err != nil {
 			return fmt.Errorf("create jars_dir %q: %w", a.JarsDir, err)

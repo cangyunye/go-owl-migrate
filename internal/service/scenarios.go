@@ -478,6 +478,9 @@ func preserveUnmodeledFields(dst, base *config.Config, v map[string]string) {
 	if dst.Agent.JavaHome == "" {
 		dst.Agent.JavaHome = base.Agent.JavaHome
 	}
+	if len(dst.Agent.JvmOpts) == 0 {
+		dst.Agent.JvmOpts = base.Agent.JvmOpts
+	}
 	if dst.Agent.JarsDir == "" && v["agent_jars_dir"] == "" {
 		dst.Agent.JarsDir = base.Agent.JarsDir
 	}
@@ -487,11 +490,17 @@ func preserveUnmodeledFields(dst, base *config.Config, v map[string]string) {
 	if dst.Source.Agent.JavaHome == "" {
 		dst.Source.Agent.JavaHome = dst.Agent.JavaHome
 	}
+	if len(dst.Source.Agent.JvmOpts) == 0 {
+		dst.Source.Agent.JvmOpts = dst.Agent.JvmOpts
+	}
 	if dst.Target.Agent.AgentJar == "" {
 		dst.Target.Agent.AgentJar = dst.Agent.AgentJar
 	}
 	if dst.Target.Agent.JavaHome == "" {
 		dst.Target.Agent.JavaHome = dst.Agent.JavaHome
+	}
+	if len(dst.Target.Agent.JvmOpts) == 0 {
+		dst.Target.Agent.JvmOpts = dst.Agent.JvmOpts
 	}
 	if base.AI != (config.AIConfig{}) {
 		dst.AI = base.AI
