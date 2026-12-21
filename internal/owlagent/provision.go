@@ -13,8 +13,11 @@ import (
 
 // DefaultAgentJarURL is the released owl-agent.jar the sidecar needs. The
 // jar is deliberately not bundled with binaries; it is downloaded on demand
-// (or dropped in manually) into one of the jar search dirs.
-const DefaultAgentJarURL = "https://github.com/cangyunye/owljdbc/releases/download/v0.1.0/owl-agent.jar"
+// (or dropped in manually) into one of the jar search dirs. Bump the tag
+// together with the owljdbc dependency: the released jar carries the same
+// protocol/agent fixes as the module (v0.1.4: Oracle TIMESTAMP reads, DATETIME
+// nanos bind, DATETIME decode without the 2262 int64 overflow).
+const DefaultAgentJarURL = "https://github.com/cangyunye/owljdbc/releases/download/v0.1.4/owl-agent.jar"
 
 // AgentJarURLEnv overrides the download source (e.g. an intranet mirror).
 const AgentJarURLEnv = "OWLJDBC_AGENT_JAR_URL"
